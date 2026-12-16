@@ -1,0 +1,38 @@
+"""构建市值/流通股本表 → data/metadata/mktcap/year=YYYY.parquet。
+
+数据来源：金玥每日横截面 CSV（含 `流通股本（股）`、`总市值（元）`）。
+目前只有 2026 年横截面提供这些字段；历史年份无市值数据。
+
+用法：
+    .venv\\\\Scripts\\\\python.exe scripts\\\\build_mktcap_table.py --csv-dir <2026横截面目录>
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from tail_close.data.market_cap import build_mktcap_table_from_cross_section  # noqa: E402
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="构建市值/流通股本表")
+    ap.add_argument("--csv-dir", required=True, help="金玥横截面 CSV 目录")
+    ap.add_argument("--out", default=str(ROOT / "data" / "metadata" / "mktcap"))
+    args = ap.parse_args()
+
+    d = Path(args.csv_dir)
+    if not d.exists():
+        print(f"[FAIL] 目录不存在：{d}")
+        return 2
+    stats = build_mktcap_table_from_cross_section(d, Path(args.out))
+    print(f"[OK] {stats}")
+    print(f"输出 → {args.out}")
+    return 0 if stats.get("files") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
