@@ -1,7 +1,7 @@
 """构建尾盘切片：把 1 分钟数据裁成 14:20-15:00（41 根）并按年分区落盘。
 
 用法（在有数据的机器上）：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\build_tail_slice.py --start 20150101 --end 20260313
+    .venv\\Scripts\\python.exe scripts\\build_tail_slice.py --start 20150101 --end 20260313
 """
 from __future__ import annotations
 

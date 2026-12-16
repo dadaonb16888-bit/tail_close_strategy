@@ -2,7 +2,7 @@
 
 数据来源：单票全量 CSV zip（含 `前收盘价`、`当日涨停价`）。
 用法：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\build_limit_table.py --zip <股票全量数据.zip>
+    .venv\\Scripts\\python.exe scripts\\build_limit_table.py --zip <股票全量数据.zip>
 """
 from __future__ import annotations
 

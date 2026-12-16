@@ -5,7 +5,7 @@
 2. 2026：金玥每日横截面 CSV 的 `是否ST` 字段（全板块可用）。
 
 用法：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
+    .venv\\Scripts\\python.exe scripts\\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
 """
 from __future__ import annotations
 

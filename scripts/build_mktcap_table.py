@@ -4,7 +4,7 @@
 目前只有 2026 年横截面提供这些字段；历史年份无市值数据。
 
 用法：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\build_mktcap_table.py --csv-dir <2026横截面目录>
+    .venv\\Scripts\\python.exe scripts\\build_mktcap_table.py --csv-dir <2026横截面目录>
 """
 from __future__ import annotations
 

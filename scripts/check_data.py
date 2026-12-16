@@ -1,7 +1,7 @@
 """数据到位检查：一键回答「这台机器现在有没有可用的离线数据」。
 
 用法：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\check_data.py [--root D:\\\\BaiduNetdiskDownload\\\\股票]
+    .venv\\Scripts\\python.exe scripts\\check_data.py [--root D:\\BaiduNetdiskDownload\\股票]
 退出码：0 = 数据可用；1 = 数据不可用（会列出缺什么）。
 """
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 来源：逐日扫描日线 zip 中出现的股票，记录每只股票的首个/最后出现日期与出现天数。
 用法：
-    .venv\\\\Scripts\\\\python.exe scripts\\\\build_listing_table.py [--root D:\\\\BaiduNetdiskDownload\\\\股票]
+    .venv\\Scripts\\python.exe scripts\\build_listing_table.py [--root D:\\BaiduNetdiskDownload\\股票]
 """
 from __future__ import annotations
 
