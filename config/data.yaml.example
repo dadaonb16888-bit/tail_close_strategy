@@ -1,0 +1,73 @@
+# tail_close_strategy 数据配置示例（复制为 config/data.yaml 后按本机路径修改）
+# 说明：本文件只描述"数据在哪、什么口径"，不含任何账号密码或 Token。
+
+data:
+  # 离线数据根目录（本机原始数据，不随仓库分发）
+  root: "D:/BaiduNetdiskDownload/股票"
+  # 1 分钟数据：{root}/A股分钟数据/1m_price_zip/{year}.zip，成员 YYYYMMDD.parquet
+  minute_dir: "D:/BaiduNetdiskDownload/股票/A股分钟数据/1m_price_zip"
+  # 日线数据：{root}/A股分钟数据/1d_price.zip，成员 1d_price/YYYYMMDD.parquet
+  daily_zip: "D:/BaiduNetdiskDownload/股票/A股分钟数据/1d_price.zip"
+  # 单票全量 CSV（含 当日涨停价，用于生成 ST 表）
+  security_full_zip: "D:/BaiduNetdiskDownload/股票/股票全量数据.zip"
+  # 2026 金玥横截面 CSV 目录（含 是否ST）
+  cross_section_dir: "D:/BaiduNetdiskDownload/股票/2026横截面"
+  # 派生数据输出目录
+  processed_dir: "D:/股票策略/tail_close_strategy/data/processed"
+  metadata_dir: "D:/股票策略/tail_close_strategy/data/metadata"
+
+scope:
+  # 研究范围：仅沪深 A 股
+  exclude_bse: true            # 北交所不参与（271 根/日，且不在策略范围）
+  exclude_st: true             # 不买 ST
+  # ST 判定来源：
+  #   limit_price   = 主板用 涨跌停幅度 5%/10%（1991-2025 逐日精确）
+  #   cross_section = 2026 横截面 是否ST 字段（全板块）
+  st_source: "limit_price"
+  # 创业板/科创板在 2025 年前无法从涨停幅度判定 ST（同为 20%）
+  # 默认保留并标 st_known=false（见 docs/PHASE1_ST_SENSITIVITY.md，残留估计 ~1%）
+  exclude_unknown_st: false
+  # 研究窗口截至日：日线与分钟可对账的最后一天
+  research_window_end: "2026-03-13"
+
+calendar:
+  bars_per_day: 241            # 沪深：09:30 + 09:31-11:30(120) + 13:01-15:00(120)
+  timestamp_convention: "interval_end"   # 标签 = 区间结束（13:01 存在、13:00 不存在）
+  closing_auction_start: "2018-08-20"    # 收盘集合竞价生效日
+  closing_auction_labels: ["14:58", "14:59", "15:00"]
+
+tail_slice:
+  start_label: "14:20"         # 切片起点（保证 S1=14:30 也有 11 根可见 bar）
+  end_label: "15:00"
+  n_labels: 41
+
+signals:
+  # 尾盘信号时点（标签=区间结束）；S4 盘后固定价格已移出范围（无数据）
+  S1: {cutoff: "14:30", top_n: 50, weights: {ret_5: 0.4, vol_accel: 0.3, close_vs_vwap: 0.3}}
+  S2: {cutoff: "14:45", top_n: 50, weights: {ret_5: 0.35, vol_accel: 0.25, close_vs_vwap: 0.2, rel_volume: 0.2}}
+  S3: {cutoff: "14:55", top_n: 50, weights: {ret_5: 0.3, vol_accel: 0.25, amount_share: 0.2, high_pos: 0.25}}
+
+backtest:
+  entry: "cutoff_next_bar_close"   # 信号时点之后下一根 bar 的收盘价（14:31/14:46/14:56）
+  exit_rule: "next_open"           # T+1 开盘价（可改 next_close）
+  capital: 1000000.0
+  commission_rate: 0.00025
+  min_commission: 5.0
+  stamp_duty_rate: 0.0005
+  transfer_fee_rate: 0.00001
+  slippage_rate: 0.0005
+
+license:
+  # 用户已确认：本地研究可用，不得再分发原始数据
+  confirmed: true
+  local_research_only: true
+  redistribution_allowed: false
+
+# 以下数据项在本地数据源中不可得（明确记录，不得假装可用）
+unavailable:
+  historical_st_field: true            # 2026 前无"是否ST"字段，只能涨停幅度推断
+  chinext_star_st_flag: true           # 创业板/科创板 2025 年前 ST 不可判定
+  call_auction_detail: true            # 只有 14:58/14:59/15:00 分钟 bar，无逐笔/订单
+  order_queue: true                    # 无订单队列
+  post_close_fixed_price: true         # 沪深盘后固定价格 2026-07-06 起，数据止于 2026-04-10
+  minute_after_20260313: true          # 2026-03-13 之后分钟无法与日线对账
