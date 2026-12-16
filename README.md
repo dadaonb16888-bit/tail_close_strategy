@@ -10,34 +10,34 @@ A 股尾盘买入策略研究系统。口径：**T 日尾盘信号 → T 日尾�
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\\.venv\\Scripts\\python.exe -m pytest -q          # 70 passed, 9 skipped（live 缺数据自动 skip）
-.\\.venv\\Scripts\\python.exe scripts\\check_data.py # 检查本机有没有可用的离线数据
+.\.venv\Scripts\python.exe -m pytest -q          # 70 passed, 9 skipped（live 缺数据自动 skip）
+.\.venv\Scripts\python.exe scripts\check_data.py # 检查本机有没有可用的离线数据
 ```
 
 有数据的机器上：
 
 ```powershell
 # 0) 检查数据是否就位（退出码 0 才继续）
-.\\.venv\\Scripts\\python.exe scripts\\check_data.py
+.\.venv\Scripts\python.exe scripts\check_data.py
 # 1) ST 表（涨停幅度法 + 2026 横截面）
-.\\.venv\\Scripts\\python.exe scripts\\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
+.\.venv\Scripts\python.exe scripts\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
 # 1b) 精确涨跌停价表 + 上市退市日期表 + 市值表（回测自动优先使用；缺表时回退近似）
-.\\.venv\\Scripts\\python.exe scripts\\build_limit_table.py --zip <股票全量数据.zip>
-.\\.venv\\Scripts\\python.exe scripts\\build_listing_table.py
-.\\.venv\\Scripts\\python.exe scripts\\build_mktcap_table.py --csv-dir <2026横截面目录>
+.\.venv\Scripts\python.exe scripts\build_limit_table.py --zip <股票全量数据.zip>
+.\.venv\Scripts\python.exe scripts\build_listing_table.py
+.\.venv\Scripts\python.exe scripts\build_mktcap_table.py --csv-dir <2026横截面目录>
 # 2) 尾盘切片（可选，落盘用）
-.\\.venv\\Scripts\\python.exe scripts\\build_tail_slice.py --start 20150101 --end 20260313
+.\.venv\Scripts\python.exe scripts\build_tail_slice.py --start 20150101 --end 20260313
 # 3) 回测（可选：--neutralize 板块×市值中性化；--cash-constrained 单一现金账户）
-.\\.venv\\Scripts\\python.exe scripts\\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
+.\.venv\Scripts\python.exe scripts\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
 # 3b) 未知 ST 双池 A/B（Phase 1 验收要求）
-.\\.venv\\Scripts\\python.exe scripts\\run_st_ab.py --start 20240101 --end 20241231 --signal S1
+.\.venv\Scripts\python.exe scripts\run_st_ab.py --start 20240101 --end 20241231 --signal S1
 # 4) 因子检验（IC / 分层 / 相关性）
-.\\.venv\\Scripts\\python.exe scripts\\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30
+.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30
 # 5) 信号对比（S1/S2/S3）与参数敏感性
-.\\.venv\\Scripts\\python.exe scripts\\compare_signals.py --start 20240101 --end 20241231 --top-n 50
-.\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --start 20240101 --end 20241231 --signal S1
+.\.venv\Scripts\python.exe scripts\compare_signals.py --start 20240101 --end 20241231 --top-n 50
+.\.venv\Scripts\python.exe scripts\run_sensitivity.py --start 20240101 --end 20241231 --signal S1
 # 6) 生成验收报告草稿
-.\\.venv\\Scripts\\python.exe scripts\\make_report.py --validation <validation目录> --compare <compare目录> --sensitivity <敏感性csv>
+.\.venv\Scripts\python.exe scripts\make_report.py --validation <validation目录> --compare <compare目录> --sensitivity <敏感性csv>
 ```
 
 数据路径在 `config/data.yaml.example`（复制为 `config/data.yaml` 修改）；不含任何密码或 Token。
