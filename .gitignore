@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+config/data.yaml
+data/processed/
+data/metadata/
+outputs/
+.env
+*.parquet
+*.zip

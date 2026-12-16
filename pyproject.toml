@@ -1,0 +1,31 @@
+[project]
+name = "tail-close-strategy"
+version = "0.2.0"
+description = "A 股尾盘买入策略研究系统"
+requires-python = ">=3.10"
+dependencies = [
+    "pandas>=2.0",
+    "pyarrow>=14.0",
+    "numpy>=1.24",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "live: 需要真实离线行情数据的测试（数据缺失时由 fixture 自动 skip）",
+    "slow: 读取大 zip、耗时较长的测试",
+    "synthetic: 用构造数据验证代码逻辑，不代表任何策略结论",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
