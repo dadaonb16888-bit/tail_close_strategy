@@ -1,0 +1,274 @@
+"""Phase 1 回测流水线：日线面板 → 股票池 → 尾盘信号 → 成交记账。
+
+输入是任意实现了 `load_minute_day(day, year)` / `load_daily_day(day)` / `daily_days()`
+的数据源（OfflineDataset，或测试用的合成数据源）。
+
+口径（全部来自 docs/DATA_AUDIT.md 与 docs/PHASE1_DESIGN.md）：
+- 信号时点：S1=14:30 / S2=14:45 / S3=14:55（bar 标签 = 区间结束）；
+- 买入：信号时点之后**下一根** bar 的收盘价（14:31 / 14:46 / 14:56），不偷用信号时点的价；
+- 卖出：T+1 日线开盘价（规则可配）；
+- 涨停买不到 → 跳过；T+1 跌停/停牌/无价 → 由 PortfolioLedger 逐日顺延直到卖出或回测结束；
+- 前复权价格绝不用于成交价：所有成交价均为不复权原始价（数据源本身是不复权价）。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+
+from tail_close.backtest.engine import CostModel
+from tail_close.backtest.ledger import PortfolioLedger, daily_summary_from_trades
+from tail_close.data.limits import limit_series, load_limit_table
+from tail_close.data.listing import load_listing_table, new_listing_mask
+from tail_close.data.market_cap import float_mv_series, load_mktcap_table
+from tail_close.data.sessions import Board, board_of
+from tail_close.data.tail_slice import extract_tail_slice
+from tail_close.data.universe import build_tradable_pool
+from tail_close.signals.definitions import SignalSpec, run_signal
+
+# 涨跌停幅度（用于"买不到/卖不出"判定）
+def limit_rate(board: Board, trade_date: str) -> float:
+    if board is Board.CHINEXT:
+        # 创业板 2020-08-24 起 20%，之前 10%
+        return 0.20 if trade_date >= "20200824" else 0.10
+    if board is Board.STAR:
+        return 0.20
+    return 0.10
+
+
+def _round_limit(pre_close: float, rate: float) -> float:
+    return round(pre_close * (1 + rate) + 1e-8, 2)
+
+
+def _pre_close(daily: pd.DataFrame, sid: str) -> float:
+    """取前收盘价：优先 pre_close 列，否则用 close - pct_chg 反推。"""
+    if sid not in daily.index:
+        return float("nan")
+    row = daily.loc[sid]
+    if "pre_close" in daily.columns and pd.notna(row["pre_close"]):
+        return float(row["pre_close"])
+    if "pct_chg" in daily.columns and pd.notna(row["pct_chg"]):
+        # pct_chg 单位可能是 % 或小数，按绝对值 > 1 判为 %
+        pct = float(row["pct_chg"])
+        pct = pct / 100.0 if abs(pct) > 1 else pct
+        return float(row["close"]) / (1 + pct)
+    return float("nan")
+
+
+@dataclass
+class BacktestConfig:
+    start: str
+    end: str
+    signal: SignalSpec
+    top_n: int = 50
+    exit_rule: str = "next_open"   # next_open | next_close
+    capital: float = 1_000_000.0
+    exclude_st: bool = True
+    drop_unknown_st: bool = False
+    use_limit_table: bool = True       # 有 data/metadata/limit_price 时用真实涨跌停价
+    min_listing_days: int | None = None  # 上市不足 N 个交易日的新股剔除（需 listing.parquet；默认不过滤）
+    size_neutral: bool = False         # 打分前做 板块×市值 中性化（有 mktcap 表用 float_mv，否则仅板块）
+    cash_constrained: bool = False     # True：单一现金账户约束；False：每笔独立定额（默认）
+    cost: CostModel = field(default_factory=CostModel)
+
+
+@dataclass
+class BacktestResult:
+    trades: pd.DataFrame
+    daily: pd.DataFrame  # 每天组合汇总
+
+
+def _daily_panel(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    out.columns = [c.lower() for c in out.columns]
+    if "security_id" not in out.columns:
+        for cand in ("ts_code", "code", "symbol"):
+            if cand in out.columns:
+                out = out.rename(columns={cand: "security_id"})
+                break
+    out["security_id"] = out["security_id"].astype(str)
+    return out.drop_duplicates(subset=["security_id"]).set_index("security_id")
+
+
+def _minute_standardize(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    out.columns = [c.lower() for c in out.columns]
+    if "timestamp" not in out.columns and "date" in out.columns:
+        out = out.rename(columns={"date": "timestamp"})
+    out["timestamp"] = pd.to_datetime(out["timestamp"])
+    if "trade_date" not in out.columns:
+        out["trade_date"] = out["timestamp"].dt.strftime("%Y%m%d")
+    out["trade_date"] = out["trade_date"].astype(str)
+    if "security_id" not in out.columns:
+        for cand in ("ts_code", "code", "symbol"):
+            if cand in out.columns:
+                out = out.rename(columns={cand: "security_id"})
+                break
+    out["security_id"] = out["security_id"].astype(str)
+    out["board"] = out["security_id"].map(lambda s: board_of(s).value)
+    return out
+
+
+def _exit_prices_and_blocked(
+    daily: pd.DataFrame,
+    exit_col: str,
+    day: str,
+    down_limits: pd.Series | None = None,
+) -> tuple[pd.Series, pd.Series]:
+    """给定某日日线面板，返回（卖出价, 是否跌停/不可卖）。
+
+    down_limits: 真实跌停价（来自 limit_price 表）；缺失时回退「前收 × (1−幅度)」近似。
+    """
+    exit_price = daily[exit_col].astype(float) if exit_col in daily.columns else pd.Series(dtype=float)
+    exit_blocked = pd.Series(False, index=exit_price.index)
+    for sid in exit_price.index:
+        dl = down_limits.get(sid, float("nan")) if down_limits is not None else float("nan")
+        if pd.notna(dl) and float(dl) > 0:
+            exit_blocked.loc[sid] = float(exit_price.loc[sid]) <= float(dl) + 1e-6
+            continue
+        pre = _pre_close(daily, sid)
+        if pd.notna(pre) and pre > 0:
+            down = _round_limit(pre, -limit_rate(board_of(sid), day))
+            exit_blocked.loc[sid] = float(exit_price.loc[sid]) <= down + 1e-6
+    return exit_price, exit_blocked
+
+
+def _limit_table_for(limit_dir: Path, year: str, cache: dict) -> pd.DataFrame | None:
+    if year in cache:
+        return cache[year]
+    try:
+        cache[year] = load_limit_table(limit_dir, year)
+    except FileNotFoundError:
+        cache[year] = None
+    return cache[year]
+
+
+def _mktcap_table_for(mktcap_dir: Path, year: str, cache: dict) -> pd.DataFrame | None:
+    if year in cache:
+        return cache[year]
+    try:
+        cache[year] = load_mktcap_table(mktcap_dir, year)
+    except FileNotFoundError:
+        cache[year] = None
+    return cache[year]
+
+
+def run_backtest(
+    dataset,
+    config: BacktestConfig,
+    st_dir: Path | None = None,
+    limit_dir: Path | None = None,
+    mktcap_dir: Path | None = None,
+) -> BacktestResult:
+    days = [d for d in dataset.daily_days() if config.start <= d <= config.end]
+    spec = replace(config.signal, top_n=config.top_n)
+    exit_col = "open" if config.exit_rule == "next_open" else "close"
+    ledger = PortfolioLedger(
+        config.cost,
+        initial_cash=config.capital if config.cash_constrained else None,
+    )
+
+    if st_dir is None:
+        st_dir = Path(__file__).resolve().parents[3] / "data" / "metadata" / "st_table"
+    st_dir = Path(st_dir)
+    if limit_dir is None:
+        limit_dir = st_dir.parent / "limit_price"
+    if mktcap_dir is None:
+        mktcap_dir = st_dir.parent / "mktcap"
+    limit_cache: dict = {}
+    mktcap_cache: dict = {}
+
+    listing = None
+    if config.min_listing_days:
+        try:
+            listing = load_listing_table(st_dir.parent)
+        except FileNotFoundError:
+            listing = None
+
+    for i in range(1, len(days) - 1):
+        day = days[i]
+        prev_day = days[i - 1]
+
+        minute_day = _minute_standardize(dataset.load_minute_day(day, int(day[:4])))
+        daily_day = _daily_panel(dataset.load_daily_day(day))
+        daily_prev = _daily_panel(dataset.load_daily_day(prev_day))
+
+        limit_table = _limit_table_for(limit_dir, day[:4], limit_cache) if config.use_limit_table else None
+        up_day, down_day = limit_series(limit_table, day, daily_day.index)
+
+        # 1) 先尝试卖出旧持仓（含此前跌停/停牌顺延的仓）
+        exit_price, exit_blocked = _exit_prices_and_blocked(daily_day, exit_col, day, down_day)
+        ledger.try_close(day, exit_price, exit_blocked)
+
+        # 2) 再生成当日信号并入场
+        tail = extract_tail_slice(minute_day)
+        if tail.empty:
+            continue
+
+        pool = build_tradable_pool(
+            minute_day, daily_day.reset_index(), st_dir, day,
+            exclude_st=config.exclude_st, drop_unknown_st=config.drop_unknown_st,
+        )
+        eligible = pool.set_index("security_id")["tradable"]
+        if config.min_listing_days and listing is not None:
+            new_mask = new_listing_mask(listing, days, day, config.min_listing_days)
+            # 表里查不到的股票按新股处理（保守，不买）
+            mask = new_mask.reindex(eligible.index).fillna(True).astype(bool)
+            eligible = eligible & ~mask
+
+        prev_daily_vol = daily_prev[["volume", "amount"]].copy()
+
+        neutral_context = None
+        if config.size_neutral:
+            neutral_context = pd.DataFrame({"board": pool.set_index("security_id")["board"]})
+            mktcap_tab = _mktcap_table_for(mktcap_dir, day[:4], mktcap_cache)
+            if mktcap_tab is not None and "close" in daily_day.columns:
+                close = daily_day["close"].astype(float).reindex(neutral_context.index)
+                neutral_context["float_mv"] = float_mv_series(mktcap_tab, day, close, neutral_context.index)
+
+        sig = run_signal(tail, spec, eligible=eligible, prev_daily=prev_daily_vol, neutral_context=neutral_context)
+        selected = sig.index[sig["selected"] == 1].tolist()
+        if not selected:
+            continue
+
+        # 入场：信号时点之后下一根 bar 的收盘价
+        entry_label = (
+            datetime(2000, 1, 1, config.signal.cutoff.hour, config.signal.cutoff.minute)
+            + timedelta(minutes=1)
+        ).strftime("%H:%M")
+        entry_rows = tail[tail["timestamp"].dt.strftime("%H:%M") == entry_label].set_index("security_id")
+        entry_price = entry_rows["close"].astype(float)
+
+        # 入场涨跌停判定：优先用真实涨停价（limit_price 表），缺失时回退近似
+        up_limits = up_day.reindex(entry_price.index)
+        entry_blocked = pd.Series(False, index=entry_price.index)
+        for sid in entry_price.index:
+            up = up_limits.get(sid, float("nan"))
+            if pd.isna(up) or float(up) <= 0:
+                pre_close = _pre_close(daily_day, sid)
+                if pd.notna(pre_close) and pre_close > 0:
+                    up = _round_limit(pre_close, limit_rate(board_of(sid), day))
+            if pd.notna(up) and float(up) > 0:
+                entry_blocked.loc[sid] = float(entry_price.loc[sid]) >= float(up) - 1e-6
+
+        if config.cash_constrained:
+            budget = max(ledger.cash, 0.0) / len(selected)
+        else:
+            budget = config.capital / len(selected)
+        ledger.open_positions(day, selected, entry_price, entry_blocked, budget)
+
+    # 最后一个交易日：只尝试卖出，不再开新仓
+    if len(days) >= 3:
+        last_day = days[-1]
+        daily_last = _daily_panel(dataset.load_daily_day(last_day))
+        limit_table_last = _limit_table_for(limit_dir, last_day[:4], limit_cache) if config.use_limit_table else None
+        _, down_last = limit_series(limit_table_last, last_day, daily_last.index)
+        exit_price, exit_blocked = _exit_prices_and_blocked(daily_last, exit_col, last_day, down_last)
+        ledger.try_close(last_day, exit_price, exit_blocked)
+
+    ledger.mark_open_at_end()
+    trades_df = ledger.to_frame()
+    daily_df = daily_summary_from_trades(trades_df)
+    return BacktestResult(trades=trades_df, daily=daily_df)
