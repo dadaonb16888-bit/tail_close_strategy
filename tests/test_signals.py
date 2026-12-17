@@ -8,6 +8,10 @@ import pytest
 from tail_close.data.tail_slice import extract_tail_slice
 from tail_close.signals.definitions import (
     ALL_SIGNALS,
+    REVERSAL_SIGNALS,
+    R1,
+    R2,
+    R3,
     S1,
     S2,
     S3,
@@ -23,6 +27,28 @@ pytestmark = pytest.mark.synthetic
 def test_signal_specs_time_order():
     assert [s.cutoff_str for s in ALL_SIGNALS] == ["14:30", "14:45", "14:55"]
     assert S1.top_n == 50 and S2.top_n == 50 and S3.top_n == 50
+
+
+def test_reversal_signal_specs():
+    assert [s.cutoff_str for s in REVERSAL_SIGNALS] == ["14:30", "14:45", "14:55"]
+    assert all(s.top_n == 50 for s in REVERSAL_SIGNALS)
+    # 反转信号对三个因子均取负权重
+    assert all(w < 0 for w in R1.weights.values())
+    assert R1.weights == R2.weights == R3.weights
+
+
+def test_reversal_score_prefers_low_volatility_and_weak_momentum():
+    idx = ["strong_vol", "weak_vol"]
+    factors = pd.DataFrame(
+        {
+            "volatility": [0.10, 0.01],
+            "ret_5": [0.05, -0.01],
+            "day_ret": [0.04, -0.02],
+        },
+        index=idx,
+    )
+    score = composite_score(factors, R1)
+    assert score.idxmax() == "weak_vol"
 
 
 def test_composite_score_is_weighted_z():

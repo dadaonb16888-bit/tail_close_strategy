@@ -68,6 +68,60 @@ def build_mktcap_table_from_cross_section(csv_dir: Path, out_dir: Path) -> dict:
     return {"files": n, "rows": int(len(table)), "dates": int(table["trade_date"].nunique())}
 
 
+def build_mktcap_table_from_full_zip(zip_path: Path, out_dir: Path) -> dict:
+    """从单票全量日线 zip（含 流通股本（万股）、总市值（万元））生成 1991–2025 年市值表。
+
+    单位换算：流通股本（万股）×1e4 → 股；总市值（万元）×1e4 → 元。
+    已存在分区文件（如 2026 横截面）不覆盖，避免用旧数据覆盖更新数据。
+    """
+    import io
+    import zipfile
+
+    zip_path = Path(zip_path)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    z = zipfile.ZipFile(zip_path)
+    buckets: dict[str, list[pd.DataFrame]] = {}
+    n = 0
+    for member in z.namelist():
+        if not member.endswith(".csv"):
+            continue
+        raw = z.read(member)
+        df = None
+        for enc in ("utf-8-sig", "gbk"):
+            try:
+                df = pd.read_csv(
+                    io.BytesIO(raw), encoding=enc, dtype={"股票代码": str},
+                    usecols=["股票代码", "交易日", "流通股本（万股）", "总市值（万元）"],
+                )
+                break
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+        if df is None or df.empty:
+            continue
+        n += 1
+        df = df.rename(columns={
+            "股票代码": "security_id", "交易日": "trade_date",
+            "流通股本（万股）": "float_shares_wan", "总市值（万元）": "total_mv_wan",
+        })
+        df["trade_date"] = df["trade_date"].astype(str).str.replace("-", "", regex=False)
+        df["float_shares"] = pd.to_numeric(df["float_shares_wan"], errors="coerce") * 1e4
+        df["total_mv"] = pd.to_numeric(df["total_mv_wan"], errors="coerce") * 1e4
+        df = df[df["security_id"].map(in_scope)]
+        df = df.dropna(subset=["trade_date"])
+        for year, part in df.groupby(df["trade_date"].str[:4]):
+            buckets.setdefault(year, []).append(part[MKTCAP_COLUMNS])
+    stats = {"files": n, "years": {}}
+    for year, parts in sorted(buckets.items()):
+        path = out_dir / f"year={year}.parquet"
+        if path.exists():
+            stats["years"][year] = {"skipped_existing": True}
+            continue
+        table = pd.concat(parts, ignore_index=True).drop_duplicates(subset=["trade_date", "security_id"])
+        table.to_parquet(path, index=False)
+        stats["years"][year] = {"rows": int(len(table))}
+    return stats
+
 def load_mktcap_table(out_dir: Path, year: int | str) -> pd.DataFrame:
     path = Path(out_dir) / f"year={year}.parquet"
     if not path.exists():

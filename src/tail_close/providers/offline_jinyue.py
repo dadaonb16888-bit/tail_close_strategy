@@ -87,8 +87,15 @@ class OfflineDataset:
     def load_daily_day(self, day: str) -> pd.DataFrame:
         df = self._read_member(self.daily_zip, f"1d_price/{day}.parquet")
         out = df.copy()
-        out["source"] = "offline_jinyue"
+        out.columns = [c.lower() for c in out.columns]
+        if "security_id" not in out.columns and "code" in out.columns:
+            out = out.rename(columns={"code": "security_id"})
+        if "volume" not in out.columns and "vol" in out.columns:
+            out = out.rename(columns={"vol": "volume"})
+        out["security_id"] = out["security_id"].astype(str)
         out["trade_date"] = out["date"].astype(str) if "date" in out.columns else day
+        out["trade_date"] = out["trade_date"].str.replace("-", "", regex=False)
+        out["source"] = "offline_jinyue"
         return self._apply_scope(out)
 
     def load_minute_range(self, start: str, end: str) -> pd.DataFrame:
@@ -103,12 +110,24 @@ class OfflineDataset:
     def _standardize_minute(self, df: pd.DataFrame) -> pd.DataFrame:
         out = df.copy()
         out.columns = [c.lower() for c in out.columns]
+        if "security_id" not in out.columns:
+            for cand in ("code", "ts_code", "symbol"):
+                if cand in out.columns:
+                    out = out.rename(columns={cand: "security_id"})
+                    break
+        if "timestamp" not in out.columns:
+            for cand in ("trade_time", "trade_datetime", "datetime"):
+                if cand in out.columns:
+                    out = out.rename(columns={cand: "timestamp"})
+                    break
         if "timestamp" not in out.columns and "date" in out.columns:
             out = out.rename(columns={"date": "timestamp"})
+        if "volume" not in out.columns and "vol" in out.columns:
+            out = out.rename(columns={"vol": "volume"})
         out["timestamp"] = pd.to_datetime(out["timestamp"])
         if "trade_date" not in out.columns:
             out["trade_date"] = out["timestamp"].dt.strftime("%Y%m%d")
-        out["trade_date"] = out["trade_date"].astype(str)
+        out["trade_date"] = out["trade_date"].astype(str).str.replace("-", "", regex=False)
         out["security_id"] = out["security_id"].astype(str)
         out["board"] = out["security_id"].map(lambda s: board_of(s).value)
         out["convention"] = BarTimestampConvention.INTERVAL_END.value

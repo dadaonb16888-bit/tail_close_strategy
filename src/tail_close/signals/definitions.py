@@ -53,6 +53,30 @@ S3 = SignalSpec(
 
 ALL_SIGNALS: tuple[SignalSpec, ...] = (S1, S2, S3)
 
+# 反转信号（Phase 5 真实数据结论：尾盘强势/高波动因子与次日开盘收益稳定负相关）
+# 选因子原则：只保留三年 IC 符号一致、相关性较低的因子；波动率权重最高。
+R1 = SignalSpec(
+    name="R1",
+    cutoff=time(14, 30),
+    weights={"volatility": -0.5, "ret_5": -0.3, "day_ret": -0.2},
+    top_n=50,
+)
+R2 = SignalSpec(
+    name="R2",
+    cutoff=time(14, 45),
+    weights={"volatility": -0.5, "ret_5": -0.3, "day_ret": -0.2},
+    top_n=50,
+)
+R3 = SignalSpec(
+    name="R3",
+    cutoff=time(14, 55),
+    weights={"volatility": -0.5, "ret_5": -0.3, "day_ret": -0.2},
+    top_n=50,
+)
+REVERSAL_SIGNALS: tuple[SignalSpec, ...] = (R1, R2, R3)
+# 兼容统一注册表
+ALL_REGISTERED_SIGNALS: tuple[SignalSpec, ...] = ALL_SIGNALS + REVERSAL_SIGNALS
+
 
 def composite_score(
     factors: pd.DataFrame,
@@ -78,7 +102,10 @@ def composite_score(
                 size_col="float_mv" if "float_mv" in tmp.columns else None,
             )
         else:
-            z = zscore(factors[name])
+            # 默认路径同样先 1%/99% 缩尾再 z-score，避免 vol_accel 等长尾因子主导合成分
+            from tail_close.factors.base import winsorize
+
+            z = zscore(winsorize(factors[name]))
         total = total.add(z.fillna(0.0) * w, fill_value=0.0)
         weight_sum += abs(w)
     if weight_sum == 0:
