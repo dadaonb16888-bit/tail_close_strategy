@@ -24,9 +24,9 @@ from tail_close.backtest.engine import CostModel  # noqa: E402
 from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats  # noqa: E402
 from tail_close.backtest.pipeline import BacktestConfig, run_backtest  # noqa: E402
 from tail_close.providers.offline_jinyue import DEFAULT_ROOT, OfflineDataset  # noqa: E402
-from tail_close.signals.definitions import S1, S2, S3  # noqa: E402
+from tail_close.signals.definitions import R1, R2, R3, S1, S2, S3  # noqa: E402
 
-SIGNALS = {"S1": S1, "S2": S2, "S3": S3}
+SIGNALS = {"S1": S1, "S2": S2, "S3": S3, "R1": R1, "R2": R2, "R3": R3}
 
 
 def main() -> int:
