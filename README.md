@@ -34,7 +34,7 @@ cd D:\股票策略\tail_close_strategy
 .\.venv\Scripts\python.exe scripts\build_mktcap_table.py --csv-dir <2026横截面目录> --zip <股票全量数据.zip>
 # 2) 尾盘切片（可选，落盘用）
 .\.venv\Scripts\python.exe scripts\build_tail_slice.py --start 20150101 --end 20260313
-# 3) 回测（可选：--neutralize 板块×市值中性化；--cash-constrained 单一现金账户约束）
+# 3) 回测（可选：--neutralize 板块×市值中性化；--cash-constrained 单一现金账户）
 .\.venv\Scripts\python.exe scripts\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
 # 3b) 未知 ST 双池 A/B（Phase 1 验收要求）
 .\.venv\Scripts\python.exe scripts\run_st_ab.py --start 20240101 --end 20241231 --signal S1
@@ -67,8 +67,7 @@ src/tail_close/
   factors/    base（缩尾、z-score、中性化）/ tail_factors（9 个尾盘因子）
   signals/    definitions（S1=14:30 / S2=14:45 / S3=14:55）
   analysis/   validation（IC/分层/相关）/ panel（检验面板）/ stats（bootstrap、Welch、Newey-West、FDR）/ robustness / placebo / report
-  backtest/   engine（成本与成交记账）/ ledger（逐日持仓账本，T+1 顺延）/ pipeline（端到端流水线）/ metrics（绩效指标）
-
+  backtest/   engine（成本与成交记账）/ ledger（逐日持仓账本，处理 T+1 顺延）/ pipeline（端到端流水线）/ metrics（绩效指标）
 tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip）
 ```
 
@@ -76,7 +75,7 @@ tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip�
 
 - bar 标签 = 区间结束；沪深 241 根/日；**北交所排除**。
 - **不买 ST**；创业板/科创板 2025 年前 ST 不可判定 → 默认保留并标 `st_known=False`（可切换严格模式）。
-- 成交价用不复权原始价；**不参与前复权价当成交价**。
+- 成交价用不复权原始价；**不用前复权价当成交价**。
 - 停牌填充 bar（241 根全 0）**不得当可交易 bar**。
 - 涨停买不到 → 跳过；T+1 跌停/停牌 → 顺延（DEFERRED）。
 - S4 盘后固定价格：无数据，**已移出范围**。
