@@ -7,19 +7,19 @@ A 股尾盘买入策略研究系统。口径：**T 日尾盘信号 → T 日尾�
 - Phase 2（因子检验）：**已完成六年真实数据检验**（2015/2020/2021/2022/2023/2024）：六年 IC 方向全负，volatility IC 六年均显著；但低波动多头端 2021–2024 日均毛收益仅 +0.08%～+0.11%，扣费后无法盈利；详见 `docs/PHASE2_FACTOR_VALIDATION.md` 与 `docs/PHASE1_ACCEPTANCE.md`。
 - Phase 4（稳健性）：六年安慰剂 + BH-FDR 已完成，见 `docs/PHASE4_ROBUSTNESS.md`；S1 六年均显著差于随机，R1 仅在 2015/2020/2024 毛收益跑赢随机，2021–2024 扣费后为负。
 - Phase 5（真实数据回测套件）：**已完成**（2024 参数敏感性 / ST A/B / 中性化 / 现金约束；2015/2020 三信号对比）。
-- Phase 6（反转信号 R1/R2/R3）：代码已完成，2023 历史留出验证**未通过**（修复后日均 -0.2690%，扣费后显著为负）；2023 因子检验确认负 IC 集中在高波动尾部，long-only 低波动端毛 alpha 近 0，见 `docs/PHASE6_REVERSAL_OOS.md`。
+- Phase 6（反转信号 R1/R2/R3）：代码已完成，2023 历史留出验证**未通过**（修复后日均 -0.2690%，扣费后显著为负）；2021/2022 补跑同样显著亏损（R1 日均 -0.428%/-0.459%）；因子检验确认负 IC 集中在高波动尾部，long-only 低波动端毛 alpha 近 0，见 `docs/PHASE6_REVERSAL_OOS.md`。
 
 > ⚠️ 真实数据结论：S1/S2/S3 正向动量定义在 2015/2020/2024 均为显著负收益，**不可用于实盘**；反转信号 2023 留出样本毛收益接近 0、扣费后仍为负。**建议暂停尾盘隔夜方向，不进入模拟盘。**
 >
 > 第二轮代码复审响应（2026-12-19）：已修复零量成交、`next_close` 回款时序、账户 NAV/顺延/首日回撤、cutoff 股票池、跨窗老股、缺失因子、安慰剂抽样与市值中性化等 13 项检查问题；复审 `audit_checks.py` **13/13 PASS**。修复后 2024 S1 日均 -0.7628%、2023 R1 日均 -0.2690%，结论不变。详见 `docs/REVIEW_RESPONSE.md`。
 >
-> 研究补项（2026-12-20）：R10 as-of 因子库（全天累计 VWAP、固定时钟回看等，旧 9 因子保留标注）、R11 元数据/单位/ST 未知比例审计、R12 Pearson/RankIC 分列 + HAC + 块 bootstrap + 年度/全局 FDR、R14 配置统一与 `run_manifest.json` 输出指纹；E01/E06 真实 2024 S1 收益分解显示亏损主体为收盘→次日开盘（-0.4226%/日，入场→收盘 -0.1289%/日，合计毛 -0.5481%/日），延后到 T+1 11:30 毛收益仍为 -0.2364%/日、扣费后不成立；E02/E03 因子与 E04 等权市场广度模块已完成，真实面板分层与 E05 组合比较待跑。全量测试 **107 passed**。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`、`docs/FACTOR_DICTIONARY.md`、`docs/EXPERIMENT_REGISTRY.md`、`docs/DATA_ASSUMPTIONS.md`。
+> 研究补项（2026-12-20）：R10 as-of 因子库（全天累计 VWAP、固定时钟回看等，旧 9 因子保留标注）、R11 元数据/单位/ST 未知比例审计、R12 Pearson/RankIC 分列 + HAC + 块 bootstrap + 年度/全局 FDR、R14 配置统一与 `run_manifest.json` 输出指纹；E01/E06 真实 2024 S1 收益分解显示亏损主体为收盘→次日开盘（-0.4226%/日，入场→收盘 -0.1289%/日，合计毛 -0.5481%/日），延后到 T+1 11:30 毛收益仍为 -0.2364%/日、扣费后不成立；真实 2024 as-of 面板（1,225,823 行、240 日）已完成 E02/E03/E05：VWAP 形态除不显著的持续走强（+0.026%/日）外均跑输同池，E02 否决；APL20 RankIC +0.060 但 Q5 多头端毛收益仅 +0.020%/日、APL10/20 相关 0.81，放量上涨超额 -0.089%/日，E03 不纳入；E05 全部预登记候选净收益为负（最好 random_pool Top50 -0.292%/日、r1_legacy Top20 -0.402%/日），无组合达扣费正收益门槛；2021/2022 R 信号亦显著亏损。E04 等权市场广度模块已完成，指数/行业子项 BLOCKED。全量测试 **112 passed**。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`、`docs/FACTOR_DICTIONARY.md`、`docs/EXPERIMENT_REGISTRY.md`、`docs/DATA_ASSUMPTIONS.md`。
 
 ## 快速开始
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 107 passed
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 112 passed
 .\.venv\Scripts\python.exe scripts\check_data.py # 检查本机离线数据
 ```
 
@@ -44,6 +44,10 @@ cd D:\股票策略\tail_close_strategy
 .\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
 # 4b) 安慰剂与 FDR（R12：RankIC/Pearson 两族、HAC、年度+全局）
 .\.venv\Scripts\python.exe scripts\run_placebo_fdr.py --help
+# 4a) E02/E03 形态与量价分组（读取上一步保存的 asof panel.parquet）
+.\.venv\Scripts\python.exe scripts\run_pattern_analysis.py --panel outputs\validation\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e02_e03_patterns
+# 4b) E05 简单组合对比
+.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\e05_baselines
 # 4c) 元数据与 ST 未知比例审计（R11）
 .\.venv\Scripts\python.exe scripts\run_metadata_audit.py
 # 4d) 收益分段与退出时点实验（E01/E06）
@@ -76,7 +80,7 @@ src/tail_close/
   providers/  offline_jinyue（离线数据源）
   factors/    base（缩尾、z-score、中性化）/ tail_factors（旧 9 个局部窗口因子，保留兼容）/ asof_factors（R10 全天累计与固定时钟因子）
   signals/    definitions（S1=14:30 / S2=14:45 / S3=14:55，R1/R2/R3 反转）
-  analysis/   validation（IC/分层/相关，RankIC+Pearson/HAC/bootstrap）/ panel（检验面板，legacy/asof/both+收益分段）/ stats / robustness / placebo / report / decomposition（E01/E06）/ market_breadth（E04 等权广度）
+  analysis/   validation（IC/分层/相关，RankIC+Pearson/HAC/bootstrap）/ panel（检验面板，legacy/asof/both+收益分段+分块落盘）/ patterns（E02/E03 形态与量价分组）/ baselines（E05 预登记组合）/ stats / robustness / placebo / report / decomposition（E01/E06）/ market_breadth（E04 等权广度）
   audit/      manifest（R14 运行清单与输出 SHA256）
   backtest/   engine（成本与成交记账）/ ledger（逐日持仓账本，处理 T+1 顺延）/ pipeline（端到端流水线）/ metrics（绩效指标）
 tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip）
