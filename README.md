@@ -11,13 +11,15 @@ A 股尾盘买入策略研究系统。口径：**T 日尾盘信号 → T 日尾�
 
 > ⚠️ 真实数据结论：S1/S2/S3 正向动量定义在 2015/2020/2024 均为显著负收益，**不可用于实盘**；反转信号 2023 留出样本毛收益接近 0、扣费后仍为负。**建议暂停尾盘隔夜方向，不进入模拟盘。**
 >
-> 第二轮代码复审响应（2026-12-19）：已修复零量成交、`next_close` 回款时序、账户 NAV/顺延/首日回撤、cutoff 股票池、跨窗老股、缺失因子、安慰剂抽样与市值中性化等 13 项检查问题；复审 `audit_checks.py` **13/13 PASS**，全量测试 **90 passed**。修复后 2024 S1 日均 -0.7628%、2023 R1 日均 -0.2690%，结论不变。详见 `docs/REVIEW_RESPONSE.md`。
+> 第二轮代码复审响应（2026-12-19）：已修复零量成交、`next_close` 回款时序、账户 NAV/顺延/首日回撤、cutoff 股票池、跨窗老股、缺失因子、安慰剂抽样与市值中性化等 13 项检查问题；复审 `audit_checks.py` **13/13 PASS**。修复后 2024 S1 日均 -0.7628%、2023 R1 日均 -0.2690%，结论不变。详见 `docs/REVIEW_RESPONSE.md`。
+>
+> 研究补项（2026-12-20）：R10 as-of 因子库（全天累计 VWAP、固定时钟回看等，旧 9 因子保留标注）、R11 元数据/单位/ST 未知比例审计、R12 Pearson/RankIC 分列 + HAC + 块 bootstrap + 年度/全局 FDR、R14 配置统一与 `run_manifest.json` 输出指纹；E01/E06 真实 2024 S1 收益分解显示亏损主体为收盘→次日开盘（-0.4226%/日，入场→收盘 -0.1289%/日，合计毛 -0.5481%/日），延后到 T+1 11:30 毛收益仍为 -0.2364%/日、扣费后不成立；E02/E03 因子与 E04 等权市场广度模块已完成，真实面板分层与 E05 组合比较待跑。全量测试 **107 passed**。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`、`docs/FACTOR_DICTIONARY.md`、`docs/EXPERIMENT_REGISTRY.md`、`docs/DATA_ASSUMPTIONS.md`。
 
 ## 快速开始
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 90 passed
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 107 passed
 .\.venv\Scripts\python.exe scripts\check_data.py # 检查本机离线数据
 ```
 
@@ -38,8 +40,14 @@ cd D:\股票策略\tail_close_strategy
 .\.venv\Scripts\python.exe scripts\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
 # 3b) 未知 ST 双池 A/B（Phase 1 验收要求）
 .\.venv\Scripts\python.exe scripts\run_st_ab.py --start 20240101 --end 20241231 --signal S1
-# 4) 因子检验（IC / 分层 / 相关性）
-.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30
+# 4) 因子检验（IC / 分层 / 相关性）；--factor-family asof|both 启用 R10 新因子
+.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
+# 4b) 安慰剂与 FDR（R12：RankIC/Pearson 两族、HAC、年度+全局）
+.\.venv\Scripts\python.exe scripts\run_placebo_fdr.py --help
+# 4c) 元数据与 ST 未知比例审计（R11）
+.\.venv\Scripts\python.exe scripts\run_metadata_audit.py
+# 4d) 收益分段与退出时点实验（E01/E06）
+.\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
 # 5) 信号对比（S1/S2/S3）与参数敏感性（批量套件一次读取全部场景）
 .\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
 .\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20150101 --end 20151231 --out outputs/phase5_2015 --only-compare
@@ -57,16 +65,19 @@ cd D:\股票策略\tail_close_strategy
 config/       数据与回测配置示例
 docs/         DATA_AUDIT / data_access_matrix / data_quality_sample_report / data_cost_estimate
               PHASE1_DESIGN / PHASE1_ST_SENSITIVITY / PHASE2_FACTOR_VALIDATION / PROJECT_STATUS
+              FACTOR_DICTIONARY / EXPERIMENT_REGISTRY / DATA_ASSUMPTIONS / RESEARCH_UPDATE_2026-12-20
 scripts/      check_data.py / build_st_table.py / build_limit_table.py / build_listing_table.py / build_mktcap_table.py / build_tail_slice.py
-              run_phase1_backtest.py / run_st_ab.py / run_factor_validation.py / compare_signals.py / run_sensitivity.py / make_report.py
+              run_phase1_backtest.py / run_st_ab.py / run_factor_validation.py / run_placebo_fdr.py / run_metadata_audit.py
+              run_return_decomposition.py / compare_signals.py / run_sensitivity.py / make_report.py
 src/tail_close/
   config.py   读 config/data.yaml（或 example）
   data/       sessions（口径唯一来源）/ quality（质量与对账）/ universe（股票池）/ tail_slice（尾盘切片）
               limits（精确涨跌停价表）/ listing（上市退市日期表）/ market_cap（市值表）
   providers/  offline_jinyue（离线数据源）
-  factors/    base（缩尾、z-score、中性化）/ tail_factors（9 个尾盘因子）
-  signals/    definitions（S1=14:30 / S2=14:45 / S3=14:55）
-  analysis/   validation（IC/分层/相关）/ panel（检验面板）/ stats（bootstrap、Welch、Newey-West、FDR）/ robustness / placebo / report
+  factors/    base（缩尾、z-score、中性化）/ tail_factors（旧 9 个局部窗口因子，保留兼容）/ asof_factors（R10 全天累计与固定时钟因子）
+  signals/    definitions（S1=14:30 / S2=14:45 / S3=14:55，R1/R2/R3 反转）
+  analysis/   validation（IC/分层/相关，RankIC+Pearson/HAC/bootstrap）/ panel（检验面板，legacy/asof/both+收益分段）/ stats / robustness / placebo / report / decomposition（E01/E06）/ market_breadth（E04 等权广度）
+  audit/      manifest（R14 运行清单与输出 SHA256）
   backtest/   engine（成本与成交记账）/ ledger（逐日持仓账本，处理 T+1 顺延）/ pipeline（端到端流水线）/ metrics（绩效指标）
 tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip）
 ```
@@ -74,7 +85,8 @@ tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip�
 ## 关键口径（不可违反）
 
 - bar 标签 = 区间结束；沪深 241 根/日；**北交所排除**。
-- **不买 ST**；创业板/科创板 2025 年前 ST 不可判定 → 默认保留并标 `st_known=False`（可切换严格模式）。
+- **不买 ST**；创业板/科创板 2025 年前 ST 不可判定 → 研究基线默认保留并标 `st_known=False`（2024 年末沪深范围内未知占比约 38.6%）；实盘/模拟盘执行口径应使用 `drop_unknown_st=True` 严格剔除未知。
+- `pct_chg` 为**小数单位**（0.01=1%），`_pre_close` 显式传 `pct_unit`，不按数值猜单位；费用为统一费率假设（约 0.20%/往返），非逐年历史官方费率。
 - 成交价用不复权原始价；**不用前复权价当成交价**。
 - 停牌填充 bar（241 根全 0）**不得当可交易 bar**。
 - 涨停买不到 → 跳过；T+1 跌停/停牌 → 顺延（DEFERRED）。

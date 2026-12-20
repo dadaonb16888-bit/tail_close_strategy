@@ -1,6 +1,6 @@
 # 项目进度（PROJECT_STATUS）
 
-更新日期：2026-12-16
+更新日期：2026-12-20
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -14,13 +14,16 @@
 | Phase 4+++ | 市值表（`data/market_cap.py` 支持全量 zip 历史市值）+ 板块×市值中性化打分、单一现金账户约束 | ✅ 完成 |
 | Phase 5 | 真实数据运行 + 验收报告 | ✅ 已生成 `docs/PHASE1_ACCEPTANCE.md` |
 | Phase 6 | 反转信号 R1/R2/R3 + 默认路径缩尾 + 2023 样本外验证 | ⚠️ 已实现并跑完 2023：日均仍 -0.28%～-0.30%，未通过，见 `docs/PHASE6_REVERSAL_OOS.md` |
+| 研究补项 A | R10 as-of 因子库、R12 统计检验升级、R14 配置/清单 | ✅ 已完成并通过测试（2026-12-20） |
+| 研究补项 B | R11 元数据审计、E01/E06 收益分解、E04 等权广度 | ✅ 模块/审计/2024 S1 真实分解完成；见 `docs/RESEARCH_UPDATE_2026-12-20.md` |
+| 研究补项 C | E02/E03 真实面板分层、E05 组合比较、指数/行业 E04 | ⏳ 待跑 / 子项 BLOCKED（数据不足） |
 
 ## 当前机器（YING）
 
 - 工程：`D:\股票策略\tail_close_strategy`
 - 数据：`D:\BaiduNetdiskDownload\股票`（2010-01-04 ~ 2026-03-13，分钟 43.2 GB）
 - 许可：本地研究可用、不得再分发；已排除北交所、不买 ST
-- 测试：`90 passed`（含 9 个 live 测试与 9 个复审回归测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
+- 测试：`107 passed`（含 9 个 live 测试、9 个复审回归测试、R10/R11/R12/R14/E01/E04 新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
 
 ## 真实数据结果摘要
 
@@ -34,7 +37,8 @@
   - 2020：S1/S2/S3 日均 -1.008% / -0.940% / -0.787%，NW t -12.31 / -13.36 / -11.44。
   - 三年全部显著负收益，方向一致；参数敏感性、ST A/B（2024）、中性化、现金约束、成本 0–3 倍下同样为负；已排除数据/代码 bug。
 - 反转信号 R1/R2/R3（低波动/弱尾盘动量）2023 样本外：日均 -0.29%/-0.28%/-0.30%，逐笔毛收益约 -0.07%/日、扣费后 -0.27%/日，毛 alpha 接近 0，未通过。
-- 2021/2022/2023 因子检验已补全：六年（2015/2020/2021/2022/2023/2024）IC 方向完全一致，volatility IC 六年为 -0.143/-0.093/-0.078/-0.066/-0.055/-0.055（t 绝对值均 >9）；但低波动 Q1 多头端 2021–2024 日均毛收益仅 +0.08%～+0.11%，不足以覆盖约 0.2%/笔成本；六年因子证据一致指向“负 IC 集中在高波动尾部、long-only 无法变现”；**建议终止尾盘隔夜方向，不进入模拟盘**。
+- 2021/2022/2023 因子检验已补全：六年（2015/2020/2021/2022/2023/2024）IC 方向完全一致，volatility IC 六年为 -0.143/-0.093/-0.078/-0.066/-0.055/-0.055（t 绝对值均 >9）；但低波动 Q1 多头端 2021–2024 日均毛收益仅 +0.08%～+0.11%，不足以覆盖约 0.2%/笔成本。
+- 结论：数据与工程底座通过验收；S1/S2/S3 正向动量不成立，反转信号 2023 样本外也不成立；六年因子证据一致指向“负 IC 集中在高波动尾部、long-only 无法变现”；**建议终止尾盘隔夜方向，不进入模拟盘**。
 - 测试：81 passed（新增 2 个反转信号测试）。
 - Phase 4 稳健性补充（`docs/PHASE4_ROBUSTNESS.md`）：volatility/ret_5/ret_10/close_vs_vwap 六年经 BH-FDR 校正后均显著（q<0.05）；S1 六年 p_better=1.000（恒差于随机）；R1 在 2015/2020/2024 毛收益跑赢随机，但 2021–2024 毛收益均值约 -0.024%/日、扣费后为负，跨期不稳健。
 
@@ -43,14 +47,25 @@
 - 复审原始结果 3 PASS / 10 FAIL；修复后 `audit_checks.py` **13 PASS / 0 FAIL**，全量测试 **90 passed**（新增 9 个复审回归测试）。
 - 已修复：零量拒单、`next_close` 回款时序、逐日账户 NAV/顺延/首日回撤、cutoff 股票池、跨窗老股、缺失因子、安慰剂先抽样后合并标签、cutoff 市值中性化、公司行为复权。
 - 修复后同口径基线：2024 S1 日均 **-0.7628%**（NW t -6.89，11,445 笔）；2023 R1 日均 **-0.2690%**（NW t -9.60，11,547 笔），方向性结论不变。
-- 尚未完成：R10–R12 研究补项、E01–E06 扩展实验、因子检验面板重跑；详见 `docs/REVIEW_RESPONSE.md`。
+- 尚未完成：E02/E03 真实面板分层重跑、E05 简单基线比较、E04 指数/历史行业子项（BLOCKED）、2021/2022 R 信号回测与冻结后的独立新样本；详见 `docs/REVIEW_RESPONSE.md` 与 `docs/EXPERIMENT_REGISTRY.md`。
+
+## 研究补项更新（2026-12-20）
+
+- R10：`factors/asof_factors.py` 新增全天累计 VWAP、固定时钟回看 5/10/20/60 分钟动量、开盘/前收→cutoff、全天 CLV、VWAP 斜率、60 根上方占比、APL10/20_asof、量能加速、20 日同期量能分母、20/60 分钟波动率、预登记 VWAP 形态；旧 9 因子保留并标注局部窗口。`panel.py` 支持 `factor_family=legacy|asof|both` 与 `include_segments`。
+- R12：`validation.py` 支持 RankIC/Pearson 双 IC、HAC/Newey-West t、块 bootstrap、平均秩分桶、逐日相关；安慰剂/FDR 分两族并同时报告年度与全局，增加方向性 p 与有限样本修正。
+- R11：`pct_chg` 确认为小数并改显式 `pct_unit`；ST 未知占比 2015/2020/2023/2024 = 25.40%/27.28%/37.63%/38.59%，原“约1%”说法废止；费用明确统一费率假设非逐年历史官方费率。详见 `docs/DATA_ASSUMPTIONS.md`。
+- R14：`audit/manifest.py` 接入回测/批量/因子检验/收益分解；统一配置默认值、费用与作用域。
+- E01/E06（2024 S1，240 日，11,471 有效候选，毛收益）：入场→收盘 -0.1289%/日（NW t -3.50）；收盘→次日开盘 -0.4226%/日（NW t -4.36，日胜率 17.5%）；入场→次日开盘 -0.5481%/日（NW t -4.94）；延后至 T+1 11:30 的入场→退出复合毛收益 -0.2364%/日（NW t -1.44），扣约 0.20% 费用后约 -0.44%/日，不成立。复合对账最大误差 4.4e-16。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`。
+- E04：新增等权市场广度模块 `analysis/market_breadth.py`（上涨占比、VWAP 上方占比、中位数、离散度等）并测试；指数/历史行业缺失，BLOCKED。
 
 ## 复现命令
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
 .\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"
-.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30
+.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
+.\.venv\Scripts\python.exe scripts\run_metadata_audit.py
+.\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
 .\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
 .\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20200101 --end 20201231 --out outputs/phase5_2020 --only-compare
 ```
