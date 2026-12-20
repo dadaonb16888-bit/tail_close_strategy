@@ -17,8 +17,10 @@ def max_drawdown(equity: pd.Series) -> float:
     """最大回撤（负数，如 -0.12 表示 -12%）。"""
     if equity.empty:
         return float("nan")
-    peak = equity.cummax()
-    dd = equity / peak - 1.0
+    # 初始权益 1.0 必须纳入回撤高点，否则首日亏损会被漏记
+    eq = pd.concat([pd.Series([1.0], dtype="float64"), pd.Series(equity, dtype="float64").reset_index(drop=True)], ignore_index=True)
+    peak = eq.cummax()
+    dd = eq / peak - 1.0
     return float(dd.min())
 
 
@@ -51,10 +53,14 @@ def performance_stats(daily_returns: pd.Series, periods_per_year: int = TRADING_
 def daily_portfolio_returns(trades: pd.DataFrame) -> pd.Series:
     """把逐笔成交表（含 trade_date/status/net_return）汇总成逐日等权组合收益。
 
-    规则：当日 FILLED 的交易等权平均；没有成交的交易日不赋 0（由调用方决定如何对齐日历）。
+    规则：当日 FILLED 的交易等权平均；没有成交的交易日不补 0（由调用方决定如何对齐日历）。
     """
     if trades.empty:
         return pd.Series(dtype="float64")
+    # 新账本提供账户口径的累计收益率；与逐笔交易等权平均严格区分
+    if "account_return" in trades.columns and trades["account_return"].notna().any():
+        acct = trades.dropna(subset=["account_return"])
+        return acct.groupby("trade_date")["account_return"].last().sort_index().astype("float64")
     filled = trades[trades["status"] == "FILLED"].dropna(subset=["net_return"])
     if filled.empty:
         return pd.Series(dtype="float64")

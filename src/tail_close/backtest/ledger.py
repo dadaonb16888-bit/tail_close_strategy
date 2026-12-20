@@ -22,6 +22,8 @@ class Position:
     shares: int
     buy_amount: float  # 含滑点的买入金额
     buy_fee: float
+    entry_adj: float = 1.0
+    deferred_days: int = 0
 
 
 class PortfolioLedger:
@@ -37,15 +39,52 @@ class PortfolioLedger:
         self.cash = float(initial_cash) if initial_cash is not None else float("inf")
         self.positions: dict[str, Position] = {}
         self.trades: list[Trade] = []
+        self.nav_events: list[dict] = []
 
     # ------------------------------------------------------------ 资金
     def open_cost(self) -> float:
         """当前持仓占用的成本（含买入费用）。"""
         return float(sum(p.buy_amount + p.buy_fee for p in self.positions.values()))
 
-    def equity(self) -> float:
-        """现金 + 持仓成本（按成本口径的近似净值，不盯市）。"""
-        return float(self.cash + self.open_cost())
+    def equity(self, prices: pd.Series | dict | None = None) -> float:
+        """账户权益。prices 缺失时持仓按成本口径；提供则按市价盯市。"""
+        if prices is None:
+            return float(self.cash + self.open_cost())
+        total = float(self.cash) if self.initial_cash is not None else 0.0
+        for sid, pos in self.positions.items():
+            px = prices.get(sid, float("nan")) if hasattr(prices, "get") else float("nan")
+            if px is None or pd.isna(px) or float(px) <= 0:
+                px = pos.entry_price
+            total += pos.shares * float(px)
+        return float(total)
+
+    def record_nav(self, day: str, prices: pd.Series | dict | None = None) -> None:
+        """记录每日收盘后的现金、持仓市值与账户净值（仅现金约束账户）。"""
+        if self.initial_cash is None:
+            return
+        eq = self.equity(prices)
+        suspended = sum(1 for p in self.positions.values() if p.deferred_days > 0)
+        row = {
+            "trade_date": str(day),
+            "cash": float(self.cash),
+            "n_positions": len(self.positions),
+            "n_deferred_positions": suspended,
+            "equity": eq,
+            "account_return": eq / self.initial_cash - 1.0 if self.initial_cash > 0 else float("nan"),
+        }
+        if self.nav_events and self.nav_events[-1]["trade_date"] == row["trade_date"]:
+            self.nav_events[-1] = row
+        else:
+            self.nav_events.append(row)
+
+    def nav_frame(self) -> pd.DataFrame:
+        if not self.nav_events:
+            return pd.DataFrame(columns=["trade_date", "cash", "n_positions", "n_deferred_positions", "equity", "account_return"])
+        df = pd.DataFrame(self.nav_events)
+        df["daily_return"] = df["equity"].pct_change()
+        if len(df):
+            df.loc[df.index[0], "daily_return"] = df.loc[df.index[0], "equity"] / self.initial_cash - 1.0
+        return df
 
     # ------------------------------------------------------------ 开仓
     def open_positions(
@@ -55,6 +94,8 @@ class PortfolioLedger:
         entry_price: pd.Series,
         entry_blocked: pd.Series | None,
         per_position_capital: float,
+        entry_volume: pd.Series | None = None,
+        entry_adj: pd.Series | None = None,
     ) -> int:
         opened = 0
         for sid in selected:
@@ -62,6 +103,11 @@ class PortfolioLedger:
             if pd.isna(px) or px <= 0:
                 self.trades.append(Trade(trade_date, sid, "SKIP_NO_PRICE", note="入场分钟无成交"))
                 continue
+            if entry_volume is not None:
+                vol = entry_volume.get(sid, float("nan"))
+                if pd.isna(vol) or float(vol) <= 0:
+                    self.trades.append(Trade(trade_date, sid, "SKIP_NO_VOLUME", entry_price=float(px), note="入场分钟零成交量"))
+                    continue
             if entry_blocked is not None and bool(entry_blocked.get(sid, False)):
                 self.trades.append(Trade(trade_date, sid, "SKIP_LIMIT_UP", entry_price=float(px)))
                 continue
@@ -89,10 +135,14 @@ class PortfolioLedger:
                 if buy_amount + fee > self.cash + 1e-9:
                     self.trades.append(Trade(trade_date, sid, "SKIP_SIZE", entry_price=float(px), note="现金不足"))
                     continue
+            adj = entry_adj.get(sid, 1.0) if entry_adj is not None else 1.0
+            if pd.isna(adj) or float(adj) <= 0:
+                adj = 1.0
             self.cash -= buy_amount + fee
             self.positions[sid] = Position(
                 security_id=sid, entry_date=trade_date, entry_price=float(px),
                 shares=shares, buy_amount=buy_amount, buy_fee=fee,
+                entry_adj=float(adj),
             )
             opened += 1
         return opened
@@ -103,6 +153,7 @@ class PortfolioLedger:
         day: str,
         exit_price: pd.Series,
         exit_blocked: pd.Series | None,
+        exit_adj: pd.Series | None = None,
     ) -> int:
         """在 `day` 日尝试卖出所有 T 日及之前买入的持仓，返回当日成功卖出笔数。"""
         closed = 0
@@ -111,15 +162,38 @@ class PortfolioLedger:
             if pos.entry_date >= day:
                 continue  # T+1 制度：买入当天不可卖
             px = exit_price.get(sid, float("nan"))
+            reason = ""
             if pd.isna(px) or px <= 0:
-                continue  # 停牌/无价 → 顺延
-            if exit_blocked is not None and bool(exit_blocked.get(sid, False)):
-                continue  # 跌停 → 顺延
+                reason = "停牌/无价格"
+            elif exit_blocked is not None and bool(exit_blocked.get(sid, False)):
+                reason = "跌停/不可卖"
+            if reason:
+                pos.deferred_days += 1
+                self.trades.append(
+                    Trade(
+                        trade_date=pos.entry_date,
+                        security_id=sid,
+                        status="DEFERRED",
+                        entry_price=pos.entry_price,
+                        exit_date=day,
+                        note=reason,
+                    )
+                )
+                continue
             sell_px = float(px) * (1 - self.cost.slippage_rate)
-            sell_amount = pos.shares * sell_px
+            # 含公司行为的总回报：复权因子变化折成现金（分红/拆股经济等价）
+            adj_now = exit_adj.get(sid, 1.0) if exit_adj is not None else 1.0
+            if pd.isna(adj_now) or float(adj_now) <= 0:
+                adj_now = 1.0
+            adj_ratio = float(adj_now) / pos.entry_adj if pos.entry_adj > 0 else 1.0
+            sell_amount = pos.shares * sell_px * adj_ratio
             fee = sell_cost(sell_amount, self.cost)
             net = (sell_amount - pos.buy_amount - pos.buy_fee - fee) / pos.buy_amount
             self.cash += sell_amount - fee
+            del self.positions[sid]
+            acct_ret = None
+            if self.initial_cash is not None and self.initial_cash > 0:
+                acct_ret = self.equity() / self.initial_cash - 1.0
             self.trades.append(
                 Trade(
                     trade_date=pos.entry_date,
@@ -128,11 +202,11 @@ class PortfolioLedger:
                     entry_price=pos.entry_price,
                     exit_price=float(px),
                     exit_date=day,
-                    gross_return=float(px) / pos.entry_price - 1.0,
+                    gross_return=float(px) * adj_ratio / pos.entry_price - 1.0,
                     net_return=float(net),
+                    account_return=acct_ret,
                 )
             )
-            del self.positions[sid]
             closed += 1
         return closed
 

@@ -40,23 +40,31 @@ def placebo_draws(
     """随机选股基准：返回 n_draws 个「逐日均值收益的平均值」。"""
     df = panel
     if tradable_col in df.columns:
-        df = df[df[tradable_col]]
-    df = df.dropna(subset=[ret_col])
+        df = df[df[tradable_col].astype(bool)]
+    # 先冻结当日候选股票池并随机抽样，再读取收益标签；
+    # 未来收益缺失不影响抽样名单与样本数量（不补选其他股票）。
     days = []
     for _, g in df.groupby(date_col, sort=True):
-        days.append(g[ret_col].to_numpy(dtype=float))
+        ids = g.index.to_numpy()
+        rets = pd.to_numeric(g[ret_col], errors="coerce").to_numpy(dtype=float)
+        if len(ids):
+            days.append((ids, rets))
     if not days:
         return np.array([])
     rng = np.random.default_rng(seed)
     draws = np.empty(n_draws)
     for b in range(n_draws):
         daily_means = []
-        for arr in days:
-            k = min(n_selected, len(arr))
+        for ids, rets in days:
+            k = min(n_selected, len(ids))
             if k == 0:
                 continue
-            daily_means.append(arr[rng.choice(len(arr), size=k, replace=False)].mean())
-        draws[b] = float(np.mean(daily_means))
+            pos = rng.choice(len(ids), size=k, replace=False)
+            vals = rets[pos]
+            vals = vals[np.isfinite(vals)]
+            if len(vals):
+                daily_means.append(float(vals.mean()))
+        draws[b] = float(np.mean(daily_means)) if daily_means else float("nan")
     return draws
 
 

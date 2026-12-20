@@ -1,4 +1,4 @@
-"""回测引擎（Phase 1 骸架）：T 日尾盘信号 → T 日尾盘买入 → T+1 卖出。
+"""回测引擎（Phase 1 骨架）：T 日尾盘信号 → T 日尾盘买入 → T+1 卖出。
 
 只做"逐笔成交与成本"的记账，不做收益预测。所有约束都显式建模：
 
@@ -65,6 +65,7 @@ class Trade:
     gross_return: float | None = None
     net_return: float | None = None
     note: str = ""
+    account_return: float | None = None
 
 
 def simulate_day(

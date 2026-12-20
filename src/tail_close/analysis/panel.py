@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tail_close.backtest.pipeline import _daily_panel, _minute_standardize
+from tail_close.backtest.pipeline import _daily_panel, _load_minute_day, _minute_standardize
 from tail_close.data.tail_slice import extract_tail_slice
 from tail_close.data.universe import build_tradable_pool
 from tail_close.factors.tail_factors import FACTOR_COLUMNS, compute_tail_factors
@@ -47,7 +47,7 @@ def build_eval_panel(
 
     for i in range(1, len(days) - 1):
         prev_day, day, next_day = days[i - 1], days[i], days[i + 1]
-        minute_day = _minute_standardize(dataset.load_minute_day(day, int(day[:4])))
+        minute_day = _minute_standardize(_load_minute_day(dataset, day, int(day[:4])))
         tail = extract_tail_slice(minute_day)
         if tail.empty:
             continue
@@ -58,6 +58,7 @@ def build_eval_panel(
         pool = build_tradable_pool(
             minute_day, daily_day.reset_index(), st_dir, day,
             exclude_st=exclude_st, drop_unknown_st=drop_unknown_st,
+            cutoff=cutoff,
         ).set_index("security_id")
 
         factors = compute_tail_factors(tail, cutoff, prev_daily=daily_prev[["volume", "amount"]])
@@ -66,7 +67,14 @@ def build_eval_panel(
 
         entry = tail[tail["timestamp"].dt.strftime("%H:%M") == entry_label].set_index("security_id")["close"]
         exit_ = daily_next["open"].reindex(factors.index) if "open" in daily_next.columns else pd.Series(dtype=float)
-        fwd = exit_.astype(float) / entry.reindex(factors.index).astype(float) - 1.0
+        # 含公司行为的总回报：用买入日与卖出日的复权因子之比调整
+        if "adj_factor" in daily_day.columns and "adj_factor" in daily_next.columns:
+            adj_in = pd.to_numeric(daily_day["adj_factor"], errors="coerce").reindex(factors.index)
+            adj_out = pd.to_numeric(daily_next["adj_factor"], errors="coerce").reindex(factors.index)
+            ratio = (adj_out / adj_in).where((adj_out > 0) & (adj_in > 0), 1.0)
+        else:
+            ratio = pd.Series(1.0, index=factors.index)
+        fwd = exit_.astype(float) * ratio / entry.reindex(factors.index).astype(float) - 1.0
 
         p = factors.copy()
         p["fwd_ret"] = fwd.reindex(p.index)

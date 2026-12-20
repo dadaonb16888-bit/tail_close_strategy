@@ -90,27 +90,34 @@ def composite_score(
     为 None 时退化为原始 z-score（与早期版本行为一致）。
     """
     total = pd.Series(0.0, index=factors.index, dtype="float64")
+    any_valid = pd.Series(False, index=factors.index, dtype=bool)
     weight_sum = 0.0
     for name, w in spec.weights.items():
         if name not in factors.columns:
             raise KeyError(f"因子 {name} 不存在（可用: {list(factors.columns)}）")
+        raw = pd.to_numeric(factors[name], errors="coerce")
+        any_valid |= raw.notna()
         if context is not None:
             tmp = context.copy()
-            tmp["_f"] = pd.to_numeric(factors[name], errors="coerce")
+            tmp["_f"] = raw
             z = prepare_factor(
                 tmp, "_f", board_col="board",
                 size_col="float_mv" if "float_mv" in tmp.columns else None,
             )
+            # prepare_factor 在组内均值/标准差缺失时必须保留缺失，不能把不可评分样本当 0 分
+            z = z.where(raw.notna())
         else:
             # 默认路径同样先 1%/99% 缩尾再 z-score，避免 vol_accel 等长尾因子主导合成分
             from tail_close.factors.base import winsorize
 
-            z = zscore(winsorize(factors[name]))
+            z = zscore(winsorize(raw)).where(raw.notna())
         total = total.add(z.fillna(0.0) * w, fill_value=0.0)
         weight_sum += abs(w)
     if weight_sum == 0:
         raise ValueError("权重全为 0")
-    return total / weight_sum
+    total = total / weight_sum
+    total[~any_valid] = float("nan")
+    return total
 
 
 def select_top(score: pd.Series, top_n: int, eligible: pd.Series | None = None) -> pd.Series:
@@ -139,6 +146,17 @@ def run_signal(
     """
     factors = compute_tail_factors(tail_day, spec.cutoff_str, prev_daily=prev_daily)
     out = factors.copy()
-    out["score"] = composite_score(factors, spec, context=neutral_context)
+    score = pd.Series(float("nan"), index=factors.index, dtype="float64")
+    if eligible is not None:
+        mask = eligible.reindex(factors.index).fillna(False).astype(bool)
+        sub = factors.loc[mask]
+        ctx = neutral_context.reindex(sub.index) if neutral_context is not None else None
+    else:
+        sub = factors
+        ctx = neutral_context
+    # 先过滤到当日可选池，再在池内缩尾/中性化/标准化，避免池外极值改变排名
+    if not sub.empty:
+        score.loc[sub.index] = composite_score(sub, spec, context=ctx)
+    out["score"] = score
     out["selected"] = select_top(out["score"], spec.top_n, eligible=eligible)
     return out
