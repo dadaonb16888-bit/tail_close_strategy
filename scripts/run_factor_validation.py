@@ -34,6 +34,7 @@ def main() -> int:
     ap.add_argument("--include-segments", action="store_true",
                     help="追加入场→收盘、收盘→次日开盘收益，用于 E01 分解")
     ap.add_argument("--out", default=str(ROOT / "outputs" / "validation"))
+    ap.add_argument("--from-panel", default=None, help="跳过面板构建，直接评估已保存的 panel.parquet")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -44,20 +45,25 @@ def main() -> int:
         print(f"[FAIL] 数据根目录不可用：{root}")
         return 2
 
-    panel = build_eval_panel(
-        ds, args.start, args.end, cutoff=args.cutoff,
-        drop_unknown_st=args.drop_unknown_st or scope["drop_unknown_st"],
-        exclude_st=scope["exclude_st"],
-        factor_family=args.factor_family, include_segments=args.include_segments,
-    )
     suffix = "" if args.factor_family == "legacy" else f"_{args.factor_family}"
     out = Path(args.out) / f"cutoff_{args.cutoff.replace(':', '')}_{args.start}_{args.end}{suffix}"
     out.mkdir(parents=True, exist_ok=True)
+    if args.from_panel:
+        panel = pd.read_parquet(args.from_panel)
+    else:
+        panel = build_eval_panel(
+            ds, args.start, args.end, cutoff=args.cutoff,
+            drop_unknown_st=args.drop_unknown_st or scope["drop_unknown_st"],
+            exclude_st=scope["exclude_st"],
+            factor_family=args.factor_family, include_segments=args.include_segments,
+            chunk_dir=out / "_panel_chunks",
+        )
     if panel.empty:
         print("[FAIL] 面板为空（检查日期范围与数据路径）")
         return 1
 
-    panel.to_parquet(out / "panel.parquet", index=False)
+    if not args.from_panel:
+        panel.to_parquet(out / "panel.parquet", index=False)
     ev = evaluate_panel(panel, n_quantiles=args.n_quantiles)
     ev["ic"].to_csv(out / "ic_daily.csv")
     ev["ic_summary"].to_csv(out / "ic_summary.csv")

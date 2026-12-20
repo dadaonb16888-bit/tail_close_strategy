@@ -82,3 +82,15 @@ def test_build_eval_panel_asof_and_segments(tmp_path):
     # 两段收益按同口径复合应回到 fwd_ret
     comp = (1 + r["ret_entry_to_close"]) * (1 + r["ret_close_to_next_open"]) - 1
     pd.testing.assert_series_equal(comp, r["fwd_ret"], check_names=False)
+
+
+def test_build_eval_panel_chunked_matches_in_memory(tmp_path):
+    ds = _fake(tmp_path)
+    a = build_eval_panel(ds, "20240101", "20240103", cutoff="14:30", st_dir=tmp_path, factor_family="asof")
+    b = build_eval_panel(ds, "20240101", "20240103", cutoff="14:30", st_dir=tmp_path, factor_family="asof",
+                         chunk_dir=tmp_path / "chunks")
+    assert len(a) == len(b) == 3
+    assert set(b.columns) == set(a.columns)
+    assert not (tmp_path / "chunks").exists()  # 合并后清理临时分块
+    pd.testing.assert_frame_equal(a.sort_values("security_id").reset_index(drop=True),
+                                  b.sort_values("security_id").reset_index(drop=True))
