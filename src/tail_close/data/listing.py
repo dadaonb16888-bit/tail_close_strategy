@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 
@@ -57,15 +58,22 @@ def new_listing_mask(
 ) -> pd.Series:
     """上市不足 min_days 个交易日的股票 → True。index=security_id。
 
-    - first_date 不在 calendar 中（未知）→ 按新股处理（保守）。
+    - first_date 不在 calendar 中时，使用自然工作日差估算，避免把跨窗老股误判为新股；
+    - first_date 缺失或晚于 trade_date → 按新股处理（保守）。
     """
     pos = {d: i for i, d in enumerate(calendar)}
     today = pos.get(str(trade_date))
+    today_ts = pd.to_datetime(str(trade_date), format="%Y%m%d", errors="coerce")
     rows = {}
     for sid, first in zip(listing["security_id"].astype(str), listing["first_date"].astype(str)):
         p = pos.get(first)
-        if today is None or p is None:
+        if today is not None and p is not None:
+            rows[sid] = (today - p) < min_days
+            continue
+        first_ts = pd.to_datetime(first, format="%Y%m%d", errors="coerce")
+        if pd.isna(first_ts) or pd.isna(today_ts) or first_ts > today_ts:
             rows[sid] = True
         else:
-            rows[sid] = (today - p) < min_days
+            elapsed = int(np.busday_count(first_ts.date(), today_ts.date()))
+            rows[sid] = elapsed < min_days
     return pd.Series(rows, dtype=bool)

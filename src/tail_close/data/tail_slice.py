@@ -51,6 +51,15 @@ TAIL_SLICE_COLUMNS = [
 ]
 
 
+def _clock_to_minutes(clock: str) -> int:
+    h, m = clock.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _minute_of_day(ts: pd.Series) -> pd.Series:
+    return (ts.dt.hour * 60 + ts.dt.minute).astype("int16")
+
+
 def extract_tail_slice(
     minute_day: pd.DataFrame,
     start: str = TAIL_SLICE_START,
@@ -68,10 +77,14 @@ def extract_tail_slice(
 
     df = minute_day
     if drop_bse:
-        df = df[df["security_id"].map(lambda s: board_of(s) is not Board.BSE)]
+        if "board" in df.columns:
+            df = df[df["board"] != Board.BSE.value]
+        else:
+            df = df[df["security_id"].map(lambda s: board_of(s) is not Board.BSE)]
 
-    clocks = df["timestamp"].dt.strftime("%H:%M")
-    out = df[(clocks >= start) & (clocks <= end)].copy()
+    mins = _minute_of_day(df["timestamp"])
+    lo, hi = _clock_to_minutes(start), _clock_to_minutes(end)
+    out = df[(mins >= lo) & (mins <= hi)].copy()
     out = out.sort_values(["timestamp", "security_id"]).reset_index(drop=True)
 
     cols = [c for c in TAIL_SLICE_COLUMNS if c in out.columns]

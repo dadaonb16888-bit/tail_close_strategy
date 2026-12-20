@@ -18,6 +18,10 @@ import pandas as pd
 
 from tail_close.data.sessions import IN_SCOPE_BOARDS, Board, board_of
 
+def _clock_minutes(clock: str) -> int:
+    h, m = clock.split(":")
+    return int(h) * 60 + int(m)
+
 MAIN_BOARDS = {Board.SH_MAIN.value, Board.SZ_MAIN.value}
 
 
@@ -146,17 +150,39 @@ def st_securities(out_dir: Path, trade_date: str) -> set[str]:
     return set(sub.loc[sub["is_st"], "security_id"])
 
 
-def suspension_flags(minute_day: pd.DataFrame, expected_bars: int = 241) -> pd.DataFrame:
-    """按 security_id 汇总当日 bar 数与成交量，识别停牌填充 bar。"""
+def suspension_flags(
+    minute_day: pd.DataFrame,
+    expected_bars: int = 241,
+    cutoff: str | None = None,
+) -> pd.DataFrame:
+    """按 security_id 汇总截止时点前可见 bar 与成交量，识别停牌填充 bar。
+
+    盘中股票池不得读取收盘集合竞价（15:00）或 cutoff 之后的成交量；
+    因此只统计截至 `cutoff`（默认剔除 15:00 bar；无时间戳时剔除每组末行）的可见 bar。
+    """
     if minute_day.empty:
         return pd.DataFrame(columns=["security_id", "bars", "volume", "suspended"])
+    df = minute_day
+    if "timestamp" in df.columns:
+        ts = pd.to_datetime(df["timestamp"])
+        mins = ts.dt.hour * 60 + ts.dt.minute
+        if cutoff is not None:
+            df = df[mins <= _clock_minutes(cutoff)]
+        else:
+            # 15:00 bar 是收盘集合竞价撮合结果，盘中不可知
+            df = df[mins < 15 * 60]
+    elif len(df) and "security_id" in df.columns:
+        # 无时间戳的合成/简化输入：每个证券最后一行视为收盘 bar，不用于盘中停牌判定
+        df = df.iloc[:-1] if len(df) == expected_bars else df.groupby("security_id", sort=False).head(-1)
+    if df.empty:
+        return pd.DataFrame(columns=["security_id", "bars", "volume", "suspended"])
     g = (
-        minute_day.assign(volume=pd.to_numeric(minute_day["volume"], errors="coerce").fillna(0))
+        df.assign(volume=pd.to_numeric(df["volume"], errors="coerce").fillna(0))
         .groupby("security_id")
         .agg(bars=("volume", "size"), volume=("volume", "sum"))
         .reset_index()
     )
-    g["suspended"] = (g["bars"] == expected_bars) & (g["volume"] == 0)
+    g["suspended"] = g["volume"] == 0
     return g
 
 
@@ -167,13 +193,22 @@ def build_tradable_pool(
     trade_date: str,
     exclude_st: bool = True,
     drop_unknown_st: bool = False,
+    cutoff: str | None = None,
 ) -> pd.DataFrame:
-    """生成当日可交易池。每一步都可追溯，不做静默假设。"""
-    flags = suspension_flags(minute_day)
+    """生成当日截止时点可知的可交易池。每一步都可追溯，不做静默假设。"""
+    flags = suspension_flags(minute_day, cutoff=cutoff)
     daily_ids = set(daily_day["security_id"])
     pool = flags[flags["security_id"].map(lambda s: board_of(s) in IN_SCOPE_BOARDS)].copy()
     pool["board"] = pool["security_id"].map(lambda s: board_of(s).value)
     pool["in_daily"] = pool["security_id"].isin(daily_ids)
+    # 真实数据里停牌整行从日线缺失；若日线提供成交量，则以“分钟零量且日线零量/缺失”判停牌，
+    # 避免仅加载尾盘切片时把只在早盘成交的股票误判为全天停牌。
+    if "volume" in daily_day.columns:
+        dv = pd.to_numeric(
+            daily_day.drop_duplicates("security_id").set_index("security_id")["volume"], errors="coerce"
+        )
+        dvol = pool["security_id"].map(dv)
+        pool["suspended"] = pool["suspended"] & (dvol.fillna(0) <= 0)
     pool["is_st"] = False
     pool["st_known"] = False
     if exclude_st:
