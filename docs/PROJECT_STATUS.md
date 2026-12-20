@@ -1,6 +1,6 @@
 # 项目进度（PROJECT_STATUS）
 
-更新日期：2026-12-20
+更新日期：2026-12-20（晚间补跑 E02/E03/E05 与 2021/2022 R 回测）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -16,14 +16,15 @@
 | Phase 6 | 反转信号 R1/R2/R3 + 默认路径缩尾 + 2023 样本外验证 | ⚠️ 已实现并跑完 2023：日均仍 -0.28%～-0.30%，未通过，见 `docs/PHASE6_REVERSAL_OOS.md` |
 | 研究补项 A | R10 as-of 因子库、R12 统计检验升级、R14 配置/清单 | ✅ 已完成并通过测试（2026-12-20） |
 | 研究补项 B | R11 元数据审计、E01/E06 收益分解、E04 等权广度 | ✅ 模块/审计/2024 S1 真实分解完成；见 `docs/RESEARCH_UPDATE_2026-12-20.md` |
-| 研究补项 C | E02/E03 真实面板分层、E05 组合比较、指数/行业 E04 | ⏳ 待跑 / 子项 BLOCKED（数据不足） |
+| 研究补项 C | E02/E03 真实面板分层、E05 组合比较、2021/2022 R 回测 | ✅ 已完成（2024 真实 as-of 面板 1,225,823 行；E02 否决、E03 不纳入、E05 全候选负净收益；R1–R3 2021/2022 显著亏损） |
+| 研究补项 D | E04 指数/历史行业 / 市场广度真实面板状态分层 | ⏳ 指数/行业 BLOCKED（数据不足）；等权广度尚未接面板分层 |
 
 ## 当前机器（YING）
 
 - 工程：`D:\股票策略\tail_close_strategy`
 - 数据：`D:\BaiduNetdiskDownload\股票`（2010-01-04 ~ 2026-03-13，分钟 43.2 GB）
 - 许可：本地研究可用、不得再分发；已排除北交所、不买 ST
-- 测试：`107 passed`（含 9 个 live 测试、9 个复审回归测试、R10/R11/R12/R14/E01/E04 新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
+- 测试：`112 passed`（含 9 个 live 测试、9 个复审回归测试、R10/R11/R12/R14/E01/E04 与 E02/E03/E05/分块面板新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
 
 ## 真实数据结果摘要
 
@@ -58,6 +59,14 @@
 - E01/E06（2024 S1，240 日，11,471 有效候选，毛收益）：入场→收盘 -0.1289%/日（NW t -3.50）；收盘→次日开盘 -0.4226%/日（NW t -4.36，日胜率 17.5%）；入场→次日开盘 -0.5481%/日（NW t -4.94）；延后至 T+1 11:30 的入场→退出复合毛收益 -0.2364%/日（NW t -1.44），扣约 0.20% 费用后约 -0.44%/日，不成立。复合对账最大误差 4.4e-16。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`。
 - E04：新增等权市场广度模块 `analysis/market_breadth.py`（上涨占比、VWAP 上方占比、中位数、离散度等）并测试；指数/历史行业缺失，BLOCKED。
 
+## 2026-12-20 晚补跑结论
+
+- E02 VWAP 形态（2024 全池，毛收益，超额=相对同池）：持续走强 +0.026%/日（NW t 1.48，不显著）；跌破 -0.074%（t -3.15）；回踩企稳 -0.120%（t -5.12）；突破 -0.299%（t -9.25）。**E02 否决**。
+- E03 量能/APL20（2024）：APL10/APL20 RankIC +0.0455/+0.0604（HAC t 10.95/13.01），但 Q5 毛收益仅 +0.015%/+0.020%/日且 APL10/APL20 秩相关 0.81；`rel_volume_asof` RankIC -0.0827（t -12.05），Q5 -0.244%/日；放量上涨超额 -0.089%/日（t -7.98）、缩量下跌 +0.091%/日（t 4.74）。**E03 不纳入多头组合**。
+- E05（2024，Top5/10/20/50，净收益）：全部候选为负。random_pool Top50 -0.292%/日；r1_legacy Top20 -0.402%/日；s1_legacy Top20 -0.660%；vwap_pullback Top50 -0.485%；volume_price Top50 -0.781%；simple_momentum Top50 -1.304%；low_volatility 因机械选中涨停横盘股大量拒单，Top50 -3.158%/日（涨停跳过 7,696 次 / 成交 2,837 笔）。**无组合达扣费正收益门槛**。
+- R1/R2/R3：2021 日均净 -0.428%/-0.338%/-0.337%（R1 NW t -15.07）；2022 -0.459%/-0.568%/-0.625%（R1 t -7.59）；叠加 2023 R1 -0.269%，三年均显著亏损。
+- 工程：`panel.build_eval_panel` 支持 `chunk_dir` 分块落盘；`run_factor_validation.py` 支持 `--from-panel`；修复 `evaluate_panel` 混入字符串列 `vwap_pattern` 的问题；新增 `analysis/patterns.py`、`analysis/baselines.py`、`scripts/run_pattern_analysis.py`、`scripts/run_baseline_compare.py`。
+
 ## 复现命令
 
 ```powershell
@@ -66,6 +75,10 @@ cd D:\股票策略\tail_close_strategy
 .\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
 .\.venv\Scripts\python.exe scripts\run_metadata_audit.py
 .\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20200101 --end 20201231 --out outputs/phase5_2020 --only-compare
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs\phase5
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20200101 --end 20201231 --out outputs\phase5_2020 --only-compare
+.\.venv\Scripts\python.exe scripts\run_pattern_analysis.py --panel outputs\validation\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e02_e03_patterns
+.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\e05_baselines
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20210101 --end 20211231 --out outputs\batch_R_2021 --only-compare --signal-set reversal
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20220101 --end 20221231 --out outputs\batch_R_2022 --only-compare --signal-set reversal
 ```
