@@ -7,6 +7,7 @@
 - 板块×流通市值中性化（--neutralize 等价）
 - 单一现金账户约束（--cash-constrained 等价）
 
+默认严格剔除未知 ST（drop_unknown_st=True）；仅 st_ab_keep_unknown 对照场景显式保留未知。
 每个场景使用独立的 PortfolioLedger，逐日严格按「先卖旧持仓（T+1），再生成当日信号买入」执行。
 用法：
     .venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20240102 --end 20241231
@@ -63,31 +64,32 @@ class Scenario:
     signal: str
     top_n: int = 50
     exit_rule: str = "next_open"
-    drop_unknown_st: bool = False
+    drop_unknown_st: bool = True
     neutral: bool = False
     cash_constrained: bool = False
     capital: float = 1_000_000.0
     group: str = ""
 
 
-def build_scenarios(only_compare: bool = False, signal_set: str = "momentum") -> list[Scenario]:
+def build_scenarios(only_compare: bool = False, signal_set: str = "momentum", strict_unknown_st: bool = True) -> list[Scenario]:
     sc: list[Scenario] = []
     names = ("R1", "R2", "R3") if signal_set == "reversal" else ("S1", "S2", "S3")
     # 1) 三信号对比
     for s in names:
-        sc.append(Scenario(f"cmp_{s}_top50_open", s, 50, "next_open", group="compare"))
+        sc.append(Scenario(f"cmp_{s}_top50_open", s, 50, "next_open", drop_unknown_st=strict_unknown_st, group="compare"))
     if only_compare:
         return sc
     # 2) 参数敏感性：S1 top_n × exit
     for n in (20, 30, 50, 80, 100):
         for ex in ("next_open", "next_close"):
-            sc.append(Scenario(f"sens_S1_top{n}_{ex}", "S1", n, ex, group="sensitivity"))
-    # 3) 未知 ST 双池 A/B（keep 即 cmp_S1；drop 单独）
+            sc.append(Scenario(f"sens_S1_top{n}_{ex}", "S1", n, ex, drop_unknown_st=strict_unknown_st, group="sensitivity"))
+    # 3) 未知 ST 双池 A/B（keep 即显式保留未知对照；drop 单独）
+    sc.append(Scenario("st_ab_keep_unknown", "S1", 50, "next_open", drop_unknown_st=False, group="st_ab"))
     sc.append(Scenario("st_ab_drop_unknown", "S1", 50, "next_open", drop_unknown_st=True, group="st_ab"))
     # 4) 板块×流通市值中性化
-    sc.append(Scenario("neutral_S1_top50_open", "S1", 50, "next_open", neutral=True, group="neutral"))
+    sc.append(Scenario("neutral_S1_top50_open", "S1", 50, "next_open", drop_unknown_st=strict_unknown_st, neutral=True, group="neutral"))
     # 5) 单一现金账户约束
-    sc.append(Scenario("cash_S1_top50_open", "S1", 50, "next_open", cash_constrained=True, group="cash"))
+    sc.append(Scenario("cash_S1_top50_open", "S1", 50, "next_open", drop_unknown_st=strict_unknown_st, cash_constrained=True, group="cash"))
     return sc
 
 
@@ -138,7 +140,7 @@ def main() -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    scenarios = build_scenarios(only_compare=args.only_compare, signal_set=args.signal_set)
+    scenarios = build_scenarios(only_compare=args.only_compare, signal_set=args.signal_set, strict_unknown_st=scope["drop_unknown_st"])
     state = {}
     for sc in scenarios:
         spec = replace(SIGNALS[sc.signal], top_n=sc.top_n)

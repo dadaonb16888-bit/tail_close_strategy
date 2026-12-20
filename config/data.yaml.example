@@ -9,7 +9,7 @@ data:
   # 日线数据：{root}/A股分钟数据/1d_price.zip，成员 1d_price/YYYYMMDD.parquet
   daily_zip: "D:/BaiduNetdiskDownload/股票/A股分钟数据/1d_price.zip"
   # 单票全量 CSV（含 当日涨停价，用于生成 ST 表）
-  security_full_zip: "D:/BaiduNetdiskDownload/股票/股票全量数据.zip"
+  security_full_zip: "D:/BaiduNetdiskDownload/股票/股票日线/股票全量数据.zip"
   # 2026 金玥横截面 CSV 目录（含 是否ST）
   cross_section_dir: "D:/BaiduNetdiskDownload/股票/2026横截面"
   # 派生数据输出目录
@@ -24,11 +24,10 @@ scope:
   #   limit_price   = 主板用 涨跌停幅度 5%/10%（1991-2025 逐日精确）
   #   cross_section = 2026 横截面 是否ST 字段（全板块）
   st_source: "limit_price"
-  # 创业板/科创板在 2025 年前无法从涨停幅度判定 ST（同为 20%）
-  # 默认保留并标 st_known=false 供研究基线对照；2024 年末沪深范围内未知占比约 38.6%
-  # （主要是创业板/科创板整板未知，不代表这些股票都是 ST）。
-  # 实盘/模拟盘口径应使用 drop_unknown_st=True 严格剔除未知。
-  exclude_unknown_st: false
+  # 2026-12-21 用户确认：默认严格剔除未知 ST（创业板/科创板 2025 年前 ST 不可判定）。
+  # 默认严格剔除未知 ST（st_known=false），即只买可确认非 ST 的股票；2024 年末约 38.6% 创业板/科创板未知会被剔除
+  # 如需保留未知做对照，将 exclude_unknown_st 显式改为 false。
+  exclude_unknown_st: true
   # 研究窗口截至日：日线与分钟可对账的最后一天
   research_window_end: "2026-03-13"
 
