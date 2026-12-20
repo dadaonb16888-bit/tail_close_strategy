@@ -30,9 +30,12 @@ from tail_close.backtest.engine import CostModel  # noqa: E402
 from tail_close.backtest.ledger import PortfolioLedger, daily_summary_from_trades  # noqa: E402
 from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats  # noqa: E402
 from tail_close.backtest.pipeline import (  # noqa: E402
+    _adj_series,
+    _cutoff_price,
     _daily_panel,
     _exit_prices_and_blocked,
     _limit_table_for,
+    _load_minute_day,
     _mktcap_table_for,
     _minute_standardize,
     _pre_close,
@@ -104,7 +107,7 @@ def _entry_blocked(tail, entry_label, up_day, daily_day, day):
                 up = _round_limit(pre_close, limit_rate(board_of(sid), day))
         if pd.notna(up) and float(up) > 0:
             blocked.loc[sid] = float(entry_price.loc[sid]) >= float(up) - 1e-6
-    return entry_price, blocked
+    return entry_price, blocked, (entry_rows["volume"].astype(float) if "volume" in entry_rows.columns else None)
 
 
 def main() -> int:
@@ -148,7 +151,7 @@ def main() -> int:
     for i in range(1, len(days) - 1):
         day = days[i]
         prev_day = days[i - 1]
-        minute_day = _minute_standardize(ds.load_minute_day(day, int(day[:4])))
+        minute_day = _minute_standardize(_load_minute_day(ds, day, int(day[:4])))
         daily_day = _daily_panel(ds.load_daily_day(day))
         daily_prev = _daily_panel(ds.load_daily_day(prev_day))
         limit_table = _limit_table_for(limit_dir, day[:4], limit_cache)
@@ -159,59 +162,69 @@ def main() -> int:
         }
         tail = extract_tail_slice(minute_day)
 
-        # 先卖出旧持仓（所有场景，按各自 exit_rule）
+        adj_day = _adj_series(daily_day)
+        # next_open 在开盘卖出（早于尾盘入场），先释放现金；
+        # next_close 的卖出发生在 15:00，必须在 14:31 买入尝试之后执行。
         for st in state.values():
-            ep, eb = exits[st["sc"].exit_rule]
-            st["ledger"].try_close(day, ep, eb)
+            if st["sc"].exit_rule != "next_close":
+                ep, eb = exits[st["sc"].exit_rule]
+                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day)
 
-        if tail.empty:
-            continue
+        if not tail.empty:
+            # 每个 cutoff 用各自截止时点可见的成交量重建股票池，避免盘中偷看未来量
+            pools = {
+                c: build_tradable_pool(
+                    minute_day, daily_day.reset_index(), st_dir, day,
+                    exclude_st=True, drop_unknown_st=False, cutoff=c,
+                ).set_index("security_id")
+                for c in cutoffs
+            }
+            prev_daily_vol = daily_prev[["volume", "amount"]].copy()
+            factors = {
+                c: compute_tail_factors(tail, c, prev_daily=prev_daily_vol)
+                for c in cutoffs
+            }
+            cutoff_px = {c: _cutoff_price(tail, c) for c in cutoffs}
+            entry_info = {}
+            for c in cutoffs:
+                spec_c = next(s for s in (S1, S2, S3, R1, R2, R3) if s.cutoff_str == c)
+                entry_info[c] = _entry_blocked(tail, _entry_label(spec_c), up_day, daily_day, day)
+            mktcap_tab = _mktcap_table_for(mktcap_dir, day[:4], mktcap_cache)
 
-        pool = build_tradable_pool(
-            minute_day, daily_day.reset_index(), st_dir, day,
-            exclude_st=True, drop_unknown_st=False,
-        ).set_index("security_id")
-        eligible_keep = pool["tradable"]
-        eligible_drop = pool["tradable"] & pool["st_known"]
-
-        prev_daily_vol = daily_prev[["volume", "amount"]].copy()
-        factors = {
-            c: compute_tail_factors(tail, c, prev_daily=prev_daily_vol)
-            for c in cutoffs
-        }
-        entry_info = {}
-        for c in cutoffs:
-            spec_c = next(s for s in (S1, S2, S3) if s.cutoff_str == c)
-            entry_info[c] = _entry_blocked(tail, _entry_label(spec_c), up_day, daily_day, day)
-        # 板块中性化上下文始终构建；有历史流通市值时再补 float_mv 做 板块×市值 中性化
-        neutral_ctx = pd.DataFrame({"board": pool["board"]})
-        mktcap_tab = _mktcap_table_for(mktcap_dir, day[:4], mktcap_cache)
-        if mktcap_tab is not None and "close" in daily_day.columns:
-            close = daily_day["close"].astype(float).reindex(neutral_ctx.index)
-            neutral_ctx["float_mv"] = float_mv_series(mktcap_tab, day, close, neutral_ctx.index)
+            for st in state.values():
+                sc, spec, ledger = st["sc"], st["spec"], st["ledger"]
+                fac = factors[spec.cutoff_str]
+                if fac.empty:
+                    continue
+                pool = pools[spec.cutoff_str]
+                eligible = pool["tradable"] & pool["st_known"] if sc.drop_unknown_st else pool["tradable"]
+                ctx = None
+                if sc.neutral:
+                    ctx = pd.DataFrame({"board": pool["board"]})
+                    if mktcap_tab is not None:
+                        ctx["float_mv"] = float_mv_series(
+                            mktcap_tab, day, cutoff_px[spec.cutoff_str].reindex(ctx.index), ctx.index
+                        )
+                score = composite_score(fac, spec, context=ctx)
+                sel = select_top(score, spec.top_n, eligible=eligible)
+                selected = sel.index[sel == 1].tolist()
+                if not selected:
+                    continue
+                entry_price, entry_blocked, entry_volume = entry_info[spec.cutoff_str]
+                if sc.cash_constrained:
+                    budget = max(ledger.cash, 0.0) / len(selected)
+                else:
+                    budget = sc.capital / len(selected)
+                ledger.open_positions(
+                    day, selected, entry_price, entry_blocked, budget,
+                    entry_volume=entry_volume, entry_adj=adj_day,
+                )
 
         for st in state.values():
-            sc, spec, ledger = st["sc"], st["spec"], st["ledger"]
-            fac = factors[spec.cutoff_str]
-            if fac.empty:
-                continue
-            ctx = neutral_ctx if sc.neutral else None
-            if sc.neutral and neutral_ctx is not None:
-                ctx = neutral_ctx.copy()
-                if "float_mv" not in ctx.columns:
-                    ctx = ctx.drop(columns=["float_mv"], errors="ignore")
-            score = composite_score(fac, spec, context=ctx)
-            eligible = eligible_drop if sc.drop_unknown_st else eligible_keep
-            sel = select_top(score, spec.top_n, eligible=eligible)
-            selected = sel.index[sel == 1].tolist()
-            if not selected:
-                continue
-            entry_price, entry_blocked = entry_info[spec.cutoff_str]
-            if sc.cash_constrained:
-                budget = max(ledger.cash, 0.0) / len(selected)
-            else:
-                budget = sc.capital / len(selected)
-            ledger.open_positions(day, selected, entry_price, entry_blocked, budget)
+            if st["sc"].exit_rule == "next_close":
+                ep, eb = exits[st["sc"].exit_rule]
+                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day)
+            st["ledger"].record_nav(day, daily_day["close"] if "close" in daily_day.columns else None)
 
         if (i % 20 == 0) or i == len(days) - 2:
             print(f"[{pd.Timestamp.now()-t0}] day {i}/{len(days)-2} {day}", flush=True)
@@ -228,7 +241,8 @@ def main() -> int:
         }
         for st in state.values():
             ep, eb = last_exits[st["sc"].exit_rule]
-            st["ledger"].try_close(last_day, ep, eb)
+            st["ledger"].try_close(last_day, ep, eb, exit_adj=_adj_series(daily_last))
+            st["ledger"].record_nav(last_day, daily_last["close"] if "close" in daily_last.columns else None)
 
     summary = {}
     for st in state.values():
@@ -240,8 +254,20 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
         trades.to_csv(d / "trades.csv", index=False)
         daily.to_csv(d / "daily_summary.csv", index=False)
-        r = daily_portfolio_returns(trades) if len(trades) else pd.Series(dtype=float)
+        nav = ledger.nav_frame()
+        if len(nav):
+            nav.to_csv(d / "nav.csv", index=False)
+        # 逐笔等权收益（归因用）与账户净值收益（组合决策用）分列报告
+        r = daily_portfolio_returns(trades.drop(columns=["account_return"], errors="ignore")) if len(trades) else pd.Series(dtype=float)
         stats = performance_stats(r) if len(r) else {"n_days": 0}
+        if len(nav) > 1:
+            acct_r = nav.set_index("trade_date")["daily_return"].dropna()
+            ast = performance_stats(acct_r)
+            stats["account_total_return"] = ast.get("total_return")
+            stats["account_annualized_return"] = ast.get("annualized_return")
+            stats["account_max_drawdown"] = ast.get("max_drawdown")
+            stats["account_avg_daily"] = ast.get("avg_daily")
+            stats["account_nw_t"] = newey_west_t(acct_r)["t"] if len(acct_r) > 2 else float("nan")
         if len(r):
             stats["nw_t"] = newey_west_t(r)["t"]
             ci = bootstrap_ci(r, block=5)

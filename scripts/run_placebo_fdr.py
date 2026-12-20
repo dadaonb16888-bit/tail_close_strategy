@@ -32,7 +32,9 @@ def _year_from_path(path: Path) -> str:
 
 
 def _selected_map(panel: pd.DataFrame, spec, top_n: int) -> dict[str, list[str]]:
-    trad = panel[panel["tradable"].astype(bool)].dropna(subset=["fwd_ret"])
+    # 先按当时可知的 tradable 与因子选股，不依赖未来收益标签；
+    # 后续计算实际收益时才使用 fwd_ret，缺失标签不会触发补选别的股票。
+    trad = panel[panel["tradable"].astype(bool)]
     factor_cols = list(spec.weights)
     out: dict[str, list[str]] = {}
     for day, g in trad.groupby("trade_date", sort=True):
