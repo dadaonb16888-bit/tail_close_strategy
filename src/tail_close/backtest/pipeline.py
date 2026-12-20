@@ -42,18 +42,28 @@ def _round_limit(pre_close: float, rate: float) -> float:
     return round(pre_close * (1 + rate) + 1e-8, 2)
 
 
-def _pre_close(daily: pd.DataFrame, sid: str) -> float:
-    """取前收盘价：优先 pre_close 列，否则用 close - pct_chg 反推。"""
+def _pre_close(daily: pd.DataFrame, sid: str, pct_unit: str = "decimal") -> float:
+    """取前收盘价：优先 pre_close 列，否则按显式单位的 pct_chg 反推。
+
+    `pct_chg` 单位必须显式指定，禁止再用数值绝对值猜单位（R11）：
+    - "decimal"：0.01 表示 +1%（本机日线数据契约）；
+    - "percent"：1.0 表示 +1%。
+    """
     if sid not in daily.index:
         return float("nan")
     row = daily.loc[sid]
     if "pre_close" in daily.columns and pd.notna(row["pre_close"]):
         return float(row["pre_close"])
     if "pct_chg" in daily.columns and pd.notna(row["pct_chg"]):
-        # pct_chg 单位可能是 % 或小数，按绝对值 > 1 判为 %
-        pct = float(row["pct_chg"])
-        pct = pct / 100.0 if abs(pct) > 1 else pct
-        return float(row["close"]) / (1 + pct)
+        if pct_unit == "percent":
+            pct = float(row["pct_chg"]) / 100.0
+        elif pct_unit == "decimal":
+            pct = float(row["pct_chg"])
+        else:
+            raise ValueError(f"未知 pct_unit: {pct_unit!r}，只支持 decimal/percent")
+        if pct <= -1.0:
+            return float("nan")
+        return float(row["close"]) / (1.0 + pct)
     return float("nan")
 
 
