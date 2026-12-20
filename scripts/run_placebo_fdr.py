@@ -51,13 +51,25 @@ def run_placebo(panel: pd.DataFrame, spec, top_n: int, n_draws: int, seed: int) 
     if actual.empty:
         return {"actual_mean": float("nan"), "null_mean": float("nan"), "p_better": float("nan"), "n_days": 0}
     draws = placebo_draws(panel, top_n, n_draws=n_draws, seed=seed, tradable_col="tradable")
-    p_better = empirical_p(float(actual.mean()), draws)  # P(null >= actual)：越小越好
-    p_two = float(np.mean(np.abs(draws - np.nanmean(draws)) >= abs(float(actual.mean()) - np.nanmean(draws))))
+    draws = draws[~np.isnan(draws)]
+    actual_mean = float(actual.mean())
+    null_mean = float(np.nanmean(draws))
+    # 方向性经验 p 值均带有限抽样 +1 修正：
+    # p_better = P(null >= actual)：小 → 真实显著优于随机；
+    # p_worse  = P(null <= actual)：小 → 真实显著差于随机。
+    p_better = empirical_p(actual_mean, draws)
+    n = len(draws)
+    p_worse = float((1 + (draws <= actual_mean).sum()) / (1 + n)) if n else float("nan")
+    p_two = float(min(1.0, 2.0 * min(p_better, p_worse))) if n else float("nan")
     return {
-        "actual_mean": float(actual.mean()),
-        "null_mean": float(np.nanmean(draws)),
+        "actual_mean": actual_mean,
+        "null_mean": null_mean,
         "null_std": float(np.nanstd(draws)),
+        "delta_vs_null": actual_mean - null_mean,
+        "null_q05": float(np.nanpercentile(draws, 5)) if n else float("nan"),
+        "null_q95": float(np.nanpercentile(draws, 95)) if n else float("nan"),
         "p_better": p_better,
+        "p_worse": p_worse,
         "p_two_sided": p_two,
         "n_days": int(len(actual)),
         "n_draws": int(n_draws),
@@ -82,23 +94,38 @@ def main() -> int:
 
     sig_by_name = {s.name: s for s in ALL_REGISTERED_SIGNALS}
 
-    # 1) FDR：9 因子 × 各年份 IC 检验
+    # 1) FDR：因子 × 年份，RankIC 与 Pearson IC 分列；显著性优先用 HAC t
     fdr_rows = []
     for d in dirs:
         year = _year_from_path(d)
-        ic = pd.read_csv(d / "ic_summary.csv", index_col=0)
-        for name, row in ic.iterrows():
-            t = float(row["ic_t"])
-            fdr_rows.append({"year": year, "factor": name, "n_days": int(row["n_days"]),
-                             "ic_mean": float(row["ic_mean"]), "ic_t": t, "p_value": p_from_t(t)})
+        files = [("rank", d / "ic_summary.csv"), ("pearson", d / "ic_summary_pearson.csv")]
+        for ic_type, path in files:
+            if not path.exists():
+                continue
+            ic = pd.read_csv(path, index_col=0)
+            for name, row in ic.iterrows():
+                t_col = "ic_t_hac" if "ic_t_hac" in ic.columns and pd.notna(row.get("ic_t_hac")) else "ic_t"
+                t = float(row[t_col])
+                fdr_rows.append({
+                    "year": year, "ic_type": ic_type, "factor": name,
+                    "n_days": int(row["n_days"]), "ic_mean": float(row["ic_mean"]),
+                    "ic_t": float(row["ic_t"]),
+                    "ic_t_hac": float(row["ic_t_hac"]) if "ic_t_hac" in ic.columns else float("nan"),
+                    "p_value": p_from_t(t),
+                })
     fdr = pd.DataFrame(fdr_rows)
     fdr["q_year"] = np.nan
-    for year in fdr["year"].unique():
-        idx = fdr["year"] == year
+    fdr["q_global_within_type"] = np.nan
+    for (year, ic_type), idx in fdr.groupby(["year", "ic_type"]).groups.items():
         q = benjamini_hochberg(fdr.loc[idx].set_index("factor")["p_value"])
         fdr.loc[idx, "q_year"] = fdr.loc[idx, "factor"].map(q["q"]).to_numpy()
-    q_all = benjamini_hochberg(fdr.set_index(["year", "factor"])["p_value"])
-    fdr = fdr.set_index(["year", "factor"]).join(q_all[["q"]].rename(columns={"q": "q_global"})).reset_index()
+    for ic_type, idx in fdr.groupby("ic_type").groups.items():
+        q = benjamini_hochberg(fdr.loc[idx].set_index(["year", "factor"])["p_value"])
+        fdr.loc[idx, "q_global_within_type"] = q["q"].to_numpy()
+    q_all = benjamini_hochberg(fdr.set_index(["year", "ic_type", "factor"])["p_value"])
+    fdr = fdr.set_index(["year", "ic_type", "factor"]).join(
+        q_all[["q"]].rename(columns={"q": "q_global"})
+    ).reset_index()
     fdr.to_csv(out / "fdr_ic_tests.csv", index=False)
 
     # 2) 安慰剂：S1（正向动量）与 R1（反转）
@@ -114,13 +141,15 @@ def main() -> int:
             print(year, name, {k: (round(v * 100, 3) if isinstance(v, float) and k != "p_better" else v)
                                for k, v in res.items() if k in ("actual_mean", "null_mean", "p_better")})
     placebo = pd.DataFrame(placebo_rows)[
-        ["year", "signal", "top_n", "n_days", "n_draws", "actual_mean", "null_mean", "null_std", "p_better", "p_two_sided"]
+        ["year", "signal", "top_n", "n_days", "n_draws", "actual_mean", "null_mean", "null_std",
+         "delta_vs_null", "null_q05", "null_q95", "p_better", "p_worse", "p_two_sided"]
     ]
     placebo.to_csv(out / "placebo_summary.csv", index=False)
 
     # 汇总打印
-    print("\n=== FDR（每年 9 因子）===")
-    piv = fdr.pivot(index="factor", columns="year", values="q_year")
+    print("\n=== FDR（每年 9 因子，RankIC）===")
+    rank_fdr = fdr[fdr["ic_type"] == "rank"]
+    piv = rank_fdr.pivot(index="factor", columns="year", values="q_year")
     print(piv.round(4).to_string())
     print(f"\n输出 → {out}")
     return 0
