@@ -26,7 +26,8 @@ import pandas as pd  # noqa: E402
 
 from tail_close.analysis.robustness import cost_scenario  # noqa: E402
 from tail_close.analysis.stats import bootstrap_ci, newey_west_t  # noqa: E402
-from tail_close.backtest.engine import CostModel  # noqa: E402
+from tail_close.audit.manifest import write_manifest  # noqa: E402
+from tail_close.config import cost_model_from_config, data_root, load_config, scope_from_config  # noqa: E402
 from tail_close.backtest.ledger import PortfolioLedger, daily_summary_from_trades  # noqa: E402
 from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats  # noqa: E402
 from tail_close.backtest.pipeline import (  # noqa: E402
@@ -48,7 +49,7 @@ from tail_close.data.sessions import board_of  # noqa: E402
 from tail_close.data.tail_slice import extract_tail_slice  # noqa: E402
 from tail_close.data.universe import build_tradable_pool  # noqa: E402
 from tail_close.factors.tail_factors import compute_tail_factors  # noqa: E402
-from tail_close.providers.offline_jinyue import DEFAULT_ROOT, OfflineDataset  # noqa: E402
+from tail_close.providers.offline_jinyue import OfflineDataset  # noqa: E402
 from tail_close.signals.definitions import (  # noqa: E402
     R1, R2, R3, S1, S2, S3, composite_score, select_top,
 )
@@ -112,7 +113,8 @@ def _entry_blocked(tail, entry_label, up_day, daily_day, day):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Phase 5 批量回测套件")
-    ap.add_argument("--root", default=str(DEFAULT_ROOT))
+    ap.add_argument("--config", default=None, help="配置文件路径（默认 config/data.yaml 或 example）")
+    ap.add_argument("--root", default=None)
     ap.add_argument("--start", required=True)
     ap.add_argument("--end", required=True)
     ap.add_argument("--out", default=str(ROOT / "outputs" / "phase5"))
@@ -121,9 +123,13 @@ def main() -> int:
                     help="momentum=S1/S2/S3；reversal=R1/R2/R3（仅配合 --only-compare 生效）")
     args = ap.parse_args()
 
-    ds = OfflineDataset(root=args.root)
+    cfg = load_config(args.config)
+    root = args.root or str(data_root(cfg))
+    scope = scope_from_config(cfg)
+    cost = cost_model_from_config(cfg)
+    ds = OfflineDataset(root=root, exclude_bse=scope["exclude_bse"])
     if not ds.available():
-        print(f"[FAIL] 数据根目录不可用：{args.root}")
+        print(f"[FAIL] 数据根目录不可用：{root}")
         return 2
 
     st_dir = ROOT / "data" / "metadata" / "st_table"
@@ -139,7 +145,7 @@ def main() -> int:
         state[sc.name] = {
             "sc": sc,
             "spec": spec,
-            "ledger": PortfolioLedger(CostModel(), initial_cash=sc.capital if sc.cash_constrained else None),
+            "ledger": PortfolioLedger(cost, initial_cash=sc.capital if sc.cash_constrained else None),
         }
 
     days = [d for d in ds.daily_days() if args.start <= d <= args.end]
@@ -289,6 +295,7 @@ def main() -> int:
 
     df = pd.DataFrame(summary).T
     df.to_csv(out / "summary.csv")
+    write_manifest(out, dataset=ds, cfg=cfg, extra={"args": vars(args)})
     print(df.round(5).to_string())
     print(f"输出 → {out}")
     return 0
