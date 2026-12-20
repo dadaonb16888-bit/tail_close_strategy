@@ -33,7 +33,8 @@ def main() -> int:
     ap.add_argument("--signal", default="S1", choices=sorted(SIGNALS))
     ap.add_argument("--top-ns", nargs="+", type=int, default=[20, 30, 50, 80, 100])
     ap.add_argument("--exit-rules", nargs="+", default=["next_open", "next_close"], choices=["next_open", "next_close"])
-    ap.add_argument("--drop-unknown-st", action="store_true")
+    ap.add_argument("--drop-unknown-st", action=argparse.BooleanOptionalAction, default=True,
+                    help="严格剔除未知 ST（默认开启；--no-drop-unknown-st 保留未知做对照）")
     ap.add_argument("--out", default=str(ROOT / "outputs" / "sensitivity"))
     args = ap.parse_args()
 

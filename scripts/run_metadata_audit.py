@@ -85,7 +85,7 @@ def main() -> int:
             "st_table": {
                 "path": "data/metadata/st_table",
                 "status": "主板由涨跌停幅度推断；创业板/科创板 2025 年前 st_known=false（未知）",
-                "policy": "研究基线默认保留未知并标 st_known=False；实盘/模拟盘口径应严格剔除未知（drop_unknown_st=True）",
+                "policy": "默认严格剔除未知 ST（exclude_unknown_st=true，st_known=False 不可买）；仅显式设置 exclude_unknown_st=false 时保留未知做对照",
             },
             "listing": {"path": "data/metadata/listing.parquet", "status": "上市首日快照推定，跨窗老股用工作日差估算市值"},
             "mktcap": {"path": "data/metadata/mktcap", "status": "流通股本/总市值表；中性化使用 cutoff 价格重算"},

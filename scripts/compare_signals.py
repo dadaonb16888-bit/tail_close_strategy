@@ -37,7 +37,8 @@ def main() -> int:
     ap.add_argument("--signals", nargs="+", default=["S1", "S2", "S3"], choices=sorted(SIGNALS))
     ap.add_argument("--top-n", type=int, default=50)
     ap.add_argument("--exit-rule", default="next_open", choices=["next_open", "next_close"])
-    ap.add_argument("--drop-unknown-st", action="store_true")
+    ap.add_argument("--drop-unknown-st", action=argparse.BooleanOptionalAction, default=True,
+                    help="严格剔除未知 ST（默认开启；--no-drop-unknown-st 保留未知做对照）")
     ap.add_argument("--out", default=str(ROOT / "outputs" / "compare"))
     args = ap.parse_args()
 

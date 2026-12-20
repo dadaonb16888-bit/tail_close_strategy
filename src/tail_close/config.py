@@ -64,6 +64,6 @@ def scope_from_config(cfg: dict | None = None) -> dict:
     return {
         "exclude_bse": bool(sc.get("exclude_bse", True)),
         "exclude_st": bool(sc.get("exclude_st", True)),
-        "drop_unknown_st": bool(sc.get("exclude_unknown_st", False)),
+        "drop_unknown_st": bool(sc.get("exclude_unknown_st", True)),
         "research_window_end": str(sc.get("research_window_end", "2026-03-13")).replace("-", ""),
     }
