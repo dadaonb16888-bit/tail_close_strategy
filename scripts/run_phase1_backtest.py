@@ -15,9 +15,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import pandas as pd  # noqa: E402
 
-from tail_close.backtest.engine import CostModel  # noqa: E402
+from tail_close.audit.manifest import write_manifest  # noqa: E402
 from tail_close.backtest.pipeline import BacktestConfig, run_backtest  # noqa: E402
-from tail_close.providers.offline_jinyue import DEFAULT_ROOT, OfflineDataset  # noqa: E402
+from tail_close.config import cost_model_from_config, data_root, load_config, scope_from_config  # noqa: E402
+from tail_close.providers.offline_jinyue import OfflineDataset  # noqa: E402
 from tail_close.signals.definitions import R1, R2, R3, S1, S2, S3  # noqa: E402
 
 SIGNALS = {"S1": S1, "S2": S2, "S3": S3, "R1": R1, "R2": R2, "R3": R3}
@@ -25,7 +26,8 @@ SIGNALS = {"S1": S1, "S2": S2, "S3": S3, "R1": R1, "R2": R2, "R3": R3}
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Phase 1 尾盘信号回测")
-    ap.add_argument("--root", default=str(DEFAULT_ROOT))
+    ap.add_argument("--config", default=None, help="配置文件路径（默认 config/data.yaml 或 example）")
+    ap.add_argument("--root", default=None)
     ap.add_argument("--start", required=True, help="YYYYMMDD")
     ap.add_argument("--end", required=True, help="YYYYMMDD")
     ap.add_argument("--signal", default="S1", choices=sorted(SIGNALS))
@@ -38,19 +40,23 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "outputs" / "backtest"))
     args = ap.parse_args()
 
-    ds = OfflineDataset(root=args.root)
+    cfg = load_config(args.config)
+    root = args.root or str(data_root(cfg))
+    scope = scope_from_config(cfg)
+    ds = OfflineDataset(root=root, exclude_bse=scope["exclude_bse"])
     if not ds.available():
-        print(f"[FAIL] 数据根目录不可用：{args.root}。先把离线数据放好或指定 --root。")
+        print(f"[FAIL] 数据根目录不可用：{root}。先把离线数据放好或指定 --root。")
         return 2
 
     spec = replace(SIGNALS[args.signal], top_n=args.top_n)
-    cfg = BacktestConfig(
+    cfg_bt = BacktestConfig(
         start=args.start, end=args.end, signal=spec, top_n=args.top_n,
         exit_rule=args.exit_rule, capital=args.capital,
-        drop_unknown_st=args.drop_unknown_st, cost=CostModel(),
+        drop_unknown_st=args.drop_unknown_st or scope["drop_unknown_st"],
+        cost=cost_model_from_config(cfg),
         size_neutral=args.neutralize, cash_constrained=args.cash_constrained,
     )
-    res = run_backtest(ds, cfg)
+    res = run_backtest(ds, cfg_bt)
 
     out = Path(args.out) / f"{args.signal}_{args.start}_{args.end}"
     out.mkdir(parents=True, exist_ok=True)
@@ -84,6 +90,7 @@ def main() -> int:
                 print(f"账户日均收益 {stats['account_avg_daily']:.4%} | 账户累计 {stats['account_total_return']:.2%} | 账户最大回撤 {stats['account_max_drawdown']:.2%}")
     else:
         print("无交易记录。")
+    write_manifest(out, dataset=ds, cfg=cfg, extra={"args": vars(args)})
     print(f"输出 → {out}")
     return 0
 
