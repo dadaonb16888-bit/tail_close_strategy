@@ -33,3 +33,37 @@ def data_root(cfg: dict | None = None) -> Path:
     cfg = cfg if cfg is not None else load_config()
     raw = (cfg.get("data") or {}).get("root") or r"D:\BaiduNetdiskDownload\股票"
     return Path(raw)
+
+
+def metadata_dir(cfg: dict | None = None) -> Path:
+    """配置里的 data.metadata_dir；缺省为项目 data/metadata。"""
+    cfg = cfg if cfg is not None else load_config()
+    raw = (cfg.get("data") or {}).get("metadata_dir")
+    return Path(raw) if raw else ROOT / "data" / "metadata"
+
+
+def cost_model_from_config(cfg: dict | None = None):
+    """从 config.backtest 构造 CostModel；缺省沿用项目统一费率假设。"""
+    from tail_close.backtest.engine import CostModel
+
+    cfg = cfg if cfg is not None else load_config()
+    bt = cfg.get("backtest") or {}
+    return CostModel(
+        commission_rate=float(bt.get("commission_rate", 0.00025)),
+        min_commission=float(bt.get("min_commission", 5.0)),
+        stamp_duty_rate=float(bt.get("stamp_duty_rate", 0.0005)),
+        transfer_fee_rate=float(bt.get("transfer_fee_rate", 0.00001)),
+        slippage_rate=float(bt.get("slippage_rate", 0.0005)),
+    )
+
+
+def scope_from_config(cfg: dict | None = None) -> dict:
+    """回测/面板统一作用域：剔北交所、不买 ST、未知 ST 是否剔除。"""
+    cfg = cfg if cfg is not None else load_config()
+    sc = cfg.get("scope") or {}
+    return {
+        "exclude_bse": bool(sc.get("exclude_bse", True)),
+        "exclude_st": bool(sc.get("exclude_st", True)),
+        "drop_unknown_st": bool(sc.get("exclude_unknown_st", False)),
+        "research_window_end": str(sc.get("research_window_end", "2026-03-13")).replace("-", ""),
+    }

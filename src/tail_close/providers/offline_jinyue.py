@@ -119,6 +119,47 @@ class OfflineDataset:
         out["source"] = "offline_jinyue"
         return self._apply_scope(out)
 
+    def load_minute_prefix(
+        self, day: str, year: int | None = None, end_clock: str = "14:30"
+    ) -> pd.DataFrame:
+        """只返回 09:30..end_clock 的分钟数据，用于全天累计 VWAP 等 as-of 因子。
+
+        先在原始表上按时间字符串过滤再标准化，避免对尾盘之后的数据做任何处理。
+        """
+        year = year or int(day[:4])
+        zp = self.minute_dir / f"{year}.zip"
+        raw = self._read_member(zp, f"{day}.parquet")
+        raw.columns = [c.lower() for c in raw.columns]
+        if "trade_time" in raw.columns:
+            clock = raw["trade_time"].astype(str).str.slice(11, 16)
+            raw = raw[clock <= end_clock]
+        elif "timestamp" in raw.columns:
+            ts = pd.to_datetime(raw["timestamp"])
+            mins = ts.dt.hour * 60 + ts.dt.minute
+            h, m = (int(x) for x in end_clock.split(":"))
+            raw = raw[mins <= h * 60 + m]
+        out = self._standardize_minute(raw)
+        return self._apply_scope(out)
+
+    def load_minute_at_clocks(
+        self, day: str, year: int | None = None, clocks: list[str] | tuple[str, ...] | set[str] = ()
+    ) -> pd.DataFrame:
+        """只返回指定时钟标签的分钟 bar（用于 T+1 多个退出时点）。"""
+        year = year or int(day[:4])
+        zp = self.minute_dir / f"{year}.zip"
+        raw = self._read_member(zp, f"{day}.parquet")
+        raw.columns = [c.lower() for c in raw.columns]
+        wanted = set(clocks)
+        if not wanted:
+            return self._standardize_minute(raw.iloc[0:0])
+        if "trade_time" in raw.columns:
+            clock = raw["trade_time"].astype(str).str.slice(11, 16)
+            raw = raw[clock.isin(wanted)]
+        elif "timestamp" in raw.columns:
+            raw = raw[pd.to_datetime(raw["timestamp"]).dt.strftime("%H:%M").isin(wanted)]
+        out = self._standardize_minute(raw)
+        return self._apply_scope(out)
+
     def load_minute_range(self, start: str, end: str) -> pd.DataFrame:
         frames = []
         for year in self.minute_years():
