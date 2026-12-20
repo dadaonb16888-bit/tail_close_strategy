@@ -84,6 +84,27 @@ class OfflineDataset:
         out = self._standardize_minute(df)
         return self._apply_scope(out)
 
+    def load_minute_tail(
+        self, day: str, year: int | None = None, start_clock: str = "14:20", end_clock: str = "15:00"
+    ) -> pd.DataFrame:
+        """只返回尾盘切片时段的标准化分钟数据（供回测/因子面板使用，避免标准化全天 120 万行）。"""
+        year = year or int(day[:4])
+        zp = self.minute_dir / f"{year}.zip"
+        raw = self._read_member(zp, f"{day}.parquet")
+        raw.columns = [c.lower() for c in raw.columns]
+        if "trade_time" in raw.columns:
+            clock = raw["trade_time"].astype(str).str.slice(11, 16)
+            lo, hi = start_clock, end_clock
+            raw = raw[(clock >= lo) & (clock <= hi)]
+        elif "timestamp" in raw.columns:
+            ts = pd.to_datetime(raw["timestamp"])
+            mins = ts.dt.hour * 60 + ts.dt.minute
+            lo_h, lo_m = (int(x) for x in start_clock.split(":"))
+            hi_h, hi_m = (int(x) for x in end_clock.split(":"))
+            raw = raw[(mins >= lo_h * 60 + lo_m) & (mins <= hi_h * 60 + hi_m)]
+        out = self._standardize_minute(raw)
+        return self._apply_scope(out)
+
     def load_daily_day(self, day: str) -> pd.DataFrame:
         df = self._read_member(self.daily_zip, f"1d_price/{day}.parquet")
         out = df.copy()
@@ -126,10 +147,16 @@ class OfflineDataset:
             out = out.rename(columns={"vol": "volume"})
         out["timestamp"] = pd.to_datetime(out["timestamp"])
         if "trade_date" not in out.columns:
-            out["trade_date"] = out["timestamp"].dt.strftime("%Y%m%d")
+            if "date" in out.columns:
+                out["trade_date"] = out["date"].astype(str).str.replace("-", "", regex=False)
+            else:
+                out["trade_date"] = out["timestamp"].dt.year.astype(str) + out["timestamp"].dt.month.astype(str).str.zfill(2) + out["timestamp"].dt.day.astype(str).str.zfill(2)
         out["trade_date"] = out["trade_date"].astype(str).str.replace("-", "", regex=False)
         out["security_id"] = out["security_id"].astype(str)
-        out["board"] = out["security_id"].map(lambda s: board_of(s).value)
+        # 按唯一代码映射，避免对千万级逐行 Python 调用 board_of
+        uniq = pd.unique(out["security_id"])
+        board_map = {s: board_of(s).value for s in uniq}
+        out["board"] = out["security_id"].map(board_map).astype("category")
         out["convention"] = BarTimestampConvention.INTERVAL_END.value
         out["source"] = "offline_jinyue"
         return out
@@ -137,7 +164,14 @@ class OfflineDataset:
     def _apply_scope(self, df: pd.DataFrame) -> pd.DataFrame:
         if not self.exclude_bse or df.empty:
             return df
-        return df[df["security_id"].map(lambda s: board_of(s) in IN_SCOPE_BOARDS)].copy()
+        if "board" in df.columns:
+            keep = df["board"].map(lambda b: b in {x.value for x in IN_SCOPE_BOARDS})
+            return df[keep].copy()
+        ids = pd.unique(df["security_id"])
+        keep_ids = {s for s in ids if board_of(s) in IN_SCOPE_BOARDS}
+        if len(keep_ids) == len(ids):
+            return df
+        return df[df["security_id"].isin(keep_ids)].copy()
 
     # ------------------------------------------------------------ 能力声明
     def capabilities(self) -> dict:

@@ -77,7 +77,27 @@ class BacktestConfig:
 @dataclass
 class BacktestResult:
     trades: pd.DataFrame
-    daily: pd.DataFrame  # 每天组合汇总
+    daily: pd.DataFrame  # 每天组合汇总（逐笔口径）
+    nav: pd.DataFrame | None = None  # 现金约束账户的逐日净值
+
+
+def _cutoff_price(tail: pd.DataFrame, cutoff: str) -> pd.Series:
+    """截止时点可见的最后成交价（用于当时可知的市值，不读当日收盘价）。"""
+    if tail.empty or "timestamp" not in tail.columns:
+        return pd.Series(dtype="float64")
+    clocks = tail["timestamp"].dt.strftime("%H:%M")
+    vis = tail[clocks <= cutoff].sort_values(["security_id", "timestamp"])
+    if vis.empty:
+        return pd.Series(dtype="float64")
+    return vis.groupby("security_id", sort=False)["close"].last().astype(float)
+
+
+def _load_minute_day(dataset, day: str, year: int) -> pd.DataFrame:
+    """优先使用数据源的尾盘快速读取；不支持的合成/其他数据源回退标准接口。"""
+    fn = getattr(dataset, "load_minute_tail", None)
+    if callable(fn):
+        return fn(day, year)
+    return dataset.load_minute_day(day, year)
 
 
 def _daily_panel(df: pd.DataFrame) -> pd.DataFrame:
@@ -133,6 +153,13 @@ def _exit_prices_and_blocked(
             down = _round_limit(pre, -limit_rate(board_of(sid), day))
             exit_blocked.loc[sid] = float(exit_price.loc[sid]) <= down + 1e-6
     return exit_price, exit_blocked
+
+
+def _adj_series(daily: pd.DataFrame) -> pd.Series | None:
+    if "adj_factor" in daily.columns:
+        s = pd.to_numeric(daily["adj_factor"], errors="coerce").astype(float)
+        return s.where(s > 0)
+    return None
 
 
 def _limit_table_for(limit_dir: Path, year: str, cache: dict) -> pd.DataFrame | None:
@@ -191,73 +218,81 @@ def run_backtest(
         day = days[i]
         prev_day = days[i - 1]
 
-        minute_day = _minute_standardize(dataset.load_minute_day(day, int(day[:4])))
+        minute_day = _minute_standardize(_load_minute_day(dataset, day, int(day[:4])))
         daily_day = _daily_panel(dataset.load_daily_day(day))
         daily_prev = _daily_panel(dataset.load_daily_day(prev_day))
 
         limit_table = _limit_table_for(limit_dir, day[:4], limit_cache) if config.use_limit_table else None
         up_day, down_day = limit_series(limit_table, day, daily_day.index)
-
-        # 1) 先尝试卖出旧持仓（含此前跌停/停牌顺延的仓）
         exit_price, exit_blocked = _exit_prices_and_blocked(daily_day, exit_col, day, down_day)
-        ledger.try_close(day, exit_price, exit_blocked)
+        adj_day = _adj_series(daily_day)
 
-        # 2) 再生成当日信号并入场
+        # next_open 在当日开盘卖出，早于 14:31 入场；next_close 在 15:00 卖出，
+        # 必须等 14:31 入场完成后再卖，不能提前预支收盘回款。
+        if config.exit_rule != "next_close":
+            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day)
+
         tail = extract_tail_slice(minute_day)
-        if tail.empty:
-            continue
+        if not tail.empty:
+            pool = build_tradable_pool(
+                minute_day, daily_day.reset_index(), st_dir, day,
+                exclude_st=config.exclude_st, drop_unknown_st=config.drop_unknown_st,
+                cutoff=spec.cutoff_str,
+            )
+            eligible = pool.set_index("security_id")["tradable"]
+            if config.min_listing_days and listing is not None:
+                new_mask = new_listing_mask(listing, days, day, config.min_listing_days)
+                mask = new_mask.reindex(eligible.index).fillna(True).astype(bool)
+                eligible = eligible & ~mask
 
-        pool = build_tradable_pool(
-            minute_day, daily_day.reset_index(), st_dir, day,
-            exclude_st=config.exclude_st, drop_unknown_st=config.drop_unknown_st,
-        )
-        eligible = pool.set_index("security_id")["tradable"]
-        if config.min_listing_days and listing is not None:
-            new_mask = new_listing_mask(listing, days, day, config.min_listing_days)
-            # 表里查不到的股票按新股处理（保守，不买）
-            mask = new_mask.reindex(eligible.index).fillna(True).astype(bool)
-            eligible = eligible & ~mask
+            prev_daily_vol = daily_prev[["volume", "amount"]].copy()
 
-        prev_daily_vol = daily_prev[["volume", "amount"]].copy()
+            neutral_context = None
+            if config.size_neutral:
+                neutral_context = pd.DataFrame({"board": pool.set_index("security_id")["board"]})
+                mktcap_tab = _mktcap_table_for(mktcap_dir, day[:4], mktcap_cache)
+                if mktcap_tab is not None:
+                    cutoff_px = _cutoff_price(tail, spec.cutoff_str).reindex(neutral_context.index)
+                    neutral_context["float_mv"] = float_mv_series(mktcap_tab, day, cutoff_px, neutral_context.index)
 
-        neutral_context = None
-        if config.size_neutral:
-            neutral_context = pd.DataFrame({"board": pool.set_index("security_id")["board"]})
-            mktcap_tab = _mktcap_table_for(mktcap_dir, day[:4], mktcap_cache)
-            if mktcap_tab is not None and "close" in daily_day.columns:
-                close = daily_day["close"].astype(float).reindex(neutral_context.index)
-                neutral_context["float_mv"] = float_mv_series(mktcap_tab, day, close, neutral_context.index)
-
-        sig = run_signal(tail, spec, eligible=eligible, prev_daily=prev_daily_vol, neutral_context=neutral_context)
-        selected = sig.index[sig["selected"] == 1].tolist()
-        if not selected:
-            continue
-
-        # 入场：信号时点之后下一根 bar 的收盘价
-        entry_label = (
-            datetime(2000, 1, 1, config.signal.cutoff.hour, config.signal.cutoff.minute)
-            + timedelta(minutes=1)
-        ).strftime("%H:%M")
-        entry_rows = tail[tail["timestamp"].dt.strftime("%H:%M") == entry_label].set_index("security_id")
-        entry_price = entry_rows["close"].astype(float)
-
-        # 入场涨跌停判定：优先用真实涨停价（limit_price 表），缺失时回退近似
-        up_limits = up_day.reindex(entry_price.index)
-        entry_blocked = pd.Series(False, index=entry_price.index)
-        for sid in entry_price.index:
-            up = up_limits.get(sid, float("nan"))
-            if pd.isna(up) or float(up) <= 0:
-                pre_close = _pre_close(daily_day, sid)
-                if pd.notna(pre_close) and pre_close > 0:
-                    up = _round_limit(pre_close, limit_rate(board_of(sid), day))
-            if pd.notna(up) and float(up) > 0:
-                entry_blocked.loc[sid] = float(entry_price.loc[sid]) >= float(up) - 1e-6
-
-        if config.cash_constrained:
-            budget = max(ledger.cash, 0.0) / len(selected)
+            sig = run_signal(tail, spec, eligible=eligible, prev_daily=prev_daily_vol, neutral_context=neutral_context)
+            selected = sig.index[sig["selected"] == 1].tolist()
         else:
-            budget = config.capital / len(selected)
-        ledger.open_positions(day, selected, entry_price, entry_blocked, budget)
+            selected = []
+
+        if selected:
+            entry_label = (
+                datetime(2000, 1, 1, config.signal.cutoff.hour, config.signal.cutoff.minute)
+                + timedelta(minutes=1)
+            ).strftime("%H:%M")
+            entry_rows = tail[tail["timestamp"].dt.strftime("%H:%M") == entry_label].set_index("security_id")
+            entry_price = entry_rows["close"].astype(float)
+            entry_volume = entry_rows["volume"].astype(float) if "volume" in entry_rows.columns else None
+
+            up_limits = up_day.reindex(entry_price.index)
+            entry_blocked = pd.Series(False, index=entry_price.index)
+            for sid in entry_price.index:
+                up = up_limits.get(sid, float("nan"))
+                if pd.isna(up) or float(up) <= 0:
+                    pre_close = _pre_close(daily_day, sid)
+                    if pd.notna(pre_close) and pre_close > 0:
+                        up = _round_limit(pre_close, limit_rate(board_of(sid), day))
+                if pd.notna(up) and float(up) > 0:
+                    entry_blocked.loc[sid] = float(entry_price.loc[sid]) >= float(up) - 1e-6
+
+            if config.cash_constrained:
+                budget = max(ledger.cash, 0.0) / len(selected)
+            else:
+                budget = config.capital / len(selected)
+            ledger.open_positions(
+                day, selected, entry_price, entry_blocked, budget,
+                entry_volume=entry_volume, entry_adj=adj_day,
+            )
+
+        if config.exit_rule == "next_close":
+            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day)
+
+        ledger.record_nav(day, daily_day["close"] if "close" in daily_day.columns else None)
 
     # 最后一个交易日：只尝试卖出，不再开新仓
     if len(days) >= 3:
@@ -266,9 +301,10 @@ def run_backtest(
         limit_table_last = _limit_table_for(limit_dir, last_day[:4], limit_cache) if config.use_limit_table else None
         _, down_last = limit_series(limit_table_last, last_day, daily_last.index)
         exit_price, exit_blocked = _exit_prices_and_blocked(daily_last, exit_col, last_day, down_last)
-        ledger.try_close(last_day, exit_price, exit_blocked)
+        ledger.try_close(last_day, exit_price, exit_blocked, exit_adj=_adj_series(daily_last))
+        ledger.record_nav(last_day, daily_last["close"] if "close" in daily_last.columns else None)
 
     ledger.mark_open_at_end()
     trades_df = ledger.to_frame()
     daily_df = daily_summary_from_trades(trades_df)
-    return BacktestResult(trades=trades_df, daily=daily_df)
+    return BacktestResult(trades=trades_df, daily=daily_df, nav=ledger.nav_frame())
