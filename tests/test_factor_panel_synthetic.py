@@ -67,3 +67,18 @@ def test_build_eval_panel_synthetic(tmp_path):
     assert r.loc["000001.SZ", "ret_5"] > 0
     assert r.loc["300001.SZ", "ret_5"] < 0
     assert {"ret_5", "vol_accel", "close_vs_vwap", "fwd_ret", "tradable"} <= set(panel.columns)
+
+
+def test_build_eval_panel_asof_and_segments(tmp_path):
+    ds = _fake(tmp_path)
+    panel = build_eval_panel(
+        ds, "20240101", "20240103", cutoff="14:30", st_dir=tmp_path,
+        factor_family="asof", include_segments=True,
+    )
+    assert len(panel) == 3
+    assert {"ret_5_fixed", "vwap_full", "apl20_asof", "vwap_pattern"} <= set(panel.columns)
+    assert {"ret_entry_to_close", "ret_close_to_next_open"} <= set(panel.columns)
+    r = panel.set_index("security_id")
+    # 两段收益按同口径复合应回到 fwd_ret
+    comp = (1 + r["ret_entry_to_close"]) * (1 + r["ret_close_to_next_open"]) - 1
+    pd.testing.assert_series_equal(comp, r["fwd_ret"], check_names=False)

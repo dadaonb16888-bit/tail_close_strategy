@@ -25,7 +25,9 @@ scope:
   #   cross_section = 2026 横截面 是否ST 字段（全板块）
   st_source: "limit_price"
   # 创业板/科创板在 2025 年前无法从涨停幅度判定 ST（同为 20%）
-  # 默认保留并标 st_known=false（见 docs/PHASE1_ST_SENSITIVITY.md，残留估计 ~1%）
+  # 默认保留并标 st_known=false 供研究基线对照；2024 年末沪深范围内未知占比约 38.6%
+  # （主要是创业板/科创板整板未知，不代表这些股票都是 ST）。
+  # 实盘/模拟盘口径应使用 drop_unknown_st=True 严格剔除未知。
   exclude_unknown_st: false
   # 研究窗口截至日：日线与分钟可对账的最后一天
   research_window_end: "2026-03-13"
@@ -56,6 +58,15 @@ backtest:
   stamp_duty_rate: 0.0005
   transfer_fee_rate: 0.00001
   slippage_rate: 0.0005
+
+metadata_contract:
+  # R11：字段单位显式固定，不再按数值猜单位
+  pct_chg_unit: "decimal"          # 0.01 = 1%；仅当上游明确为百分数时在调用处传 percent
+  volume_unit: "share"
+  amount_unit: "yuan"
+  price_adjustment: "unadjusted_for_execution"
+  fee_basis: "uniform_assumption"  # 统一费率假设，非逐年历史官方费率
+  strict_unknown_st_for_execution: true  # 实盘/模拟盘口径应剔除未知 ST（st_known=false）
 
 license:
   # 用户已确认：本地研究可用，不得再分发原始数据
