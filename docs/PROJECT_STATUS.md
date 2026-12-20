@@ -1,6 +1,6 @@
 # 项目进度（PROJECT_STATUS）
 
-更新日期：2026-12-20（晚间补跑 E02/E03/E05 与 2021/2022 R 回测）
+更新日期：2026-12-21（默认严格剔除未知 ST）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -23,8 +23,8 @@
 
 - 工程：`D:\股票策略\tail_close_strategy`
 - 数据：`D:\BaiduNetdiskDownload\股票`（2010-01-04 ~ 2026-03-13，分钟 43.2 GB）
-- 许可：本地研究可用、不得再分发；已排除北交所、不买 ST
-- 测试：`112 passed`（含 9 个 live 测试、9 个复审回归测试、R10/R11/R12/R14/E01/E04 与 E02/E03/E05/分块面板新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
+- 许可：本地研究可用、不得再分发；已排除北交所、不买 ST；默认严格剔除未知 ST（2026-12-21 确认）
+- 测试：`114 passed`（含 9 个 live 测试、9 个复审回归测试、R10/R11/R12/R14/E01/E04 与 E02/E03/E05/分块面板/严格 ST 默认新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
 
 ## 真实数据结果摘要
 
@@ -40,7 +40,7 @@
 - 反转信号 R1/R2/R3（低波动/弱尾盘动量）2023 样本外：日均 -0.29%/-0.28%/-0.30%，逐笔毛收益约 -0.07%/日、扣费后 -0.27%/日，毛 alpha 接近 0，未通过。
 - 2021/2022/2023 因子检验已补全：六年（2015/2020/2021/2022/2023/2024）IC 方向完全一致，volatility IC 六年为 -0.143/-0.093/-0.078/-0.066/-0.055/-0.055（t 绝对值均 >9）；但低波动 Q1 多头端 2021–2024 日均毛收益仅 +0.08%～+0.11%，不足以覆盖约 0.2%/笔成本。
 - 结论：数据与工程底座通过验收；S1/S2/S3 正向动量不成立，反转信号 2023 样本外也不成立；六年因子证据一致指向“负 IC 集中在高波动尾部、long-only 无法变现”；**建议终止尾盘隔夜方向，不进入模拟盘**。
-- 测试：81 passed（新增 2 个反转信号测试）。
+- 测试：114 passed（含 2026-12-21 严格 ST 默认新增 2 项）。
 - Phase 4 稳健性补充（`docs/PHASE4_ROBUSTNESS.md`）：volatility/ret_5/ret_10/close_vs_vwap 六年经 BH-FDR 校正后均显著（q<0.05）；S1 六年 p_better=1.000（恒差于随机）；R1 在 2015/2020/2024 毛收益跑赢随机，但 2021–2024 毛收益均值约 -0.024%/日、扣费后为负，跨期不稳健。
 
 ## 第二轮代码复审响应（2026-12-19）
@@ -54,7 +54,7 @@
 
 - R10：`factors/asof_factors.py` 新增全天累计 VWAP、固定时钟回看 5/10/20/60 分钟动量、开盘/前收→cutoff、全天 CLV、VWAP 斜率、60 根上方占比、APL10/20_asof、量能加速、20 日同期量能分母、20/60 分钟波动率、预登记 VWAP 形态；旧 9 因子保留并标注局部窗口。`panel.py` 支持 `factor_family=legacy|asof|both` 与 `include_segments`。
 - R12：`validation.py` 支持 RankIC/Pearson 双 IC、HAC/Newey-West t、块 bootstrap、平均秩分桶、逐日相关；安慰剂/FDR 分两族并同时报告年度与全局，增加方向性 p 与有限样本修正。
-- R11：`pct_chg` 确认为小数并改显式 `pct_unit`；ST 未知占比 2015/2020/2023/2024 = 25.40%/27.28%/37.63%/38.59%，原“约1%”说法废止；费用明确统一费率假设非逐年历史官方费率。详见 `docs/DATA_ASSUMPTIONS.md`。
+- R11：`pct_chg` 确认为小数并改显式 `pct_unit`；ST 未知占比 2015/2020/2023/2024 = 25.40%/27.28%/37.63%/38.59%，原“约1%”说法废止；费用明确统一费率假设非逐年 истори官方费率。详见 `docs/DATA_ASSUMPTIONS.md`。
 - R14：`audit/manifest.py` 接入回测/批量/因子检验/收益分解；统一配置默认值、费用与作用域。
 - E01/E06（2024 S1，240 日，11,471 有效候选，毛收益）：入场→收盘 -0.1289%/日（NW t -3.50）；收盘→次日开盘 -0.4226%/日（NW t -4.36，日胜率 17.5%）；入场→次日开盘 -0.5481%/日（NW t -4.94）；延后至 T+1 11:30 的入场→退出复合毛收益 -0.2364%/日（NW t -1.44），扣约 0.20% 费用后约 -0.44%/日，不成立。复合对账最大误差 4.4e-16。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`。
 - E04：新增等权市场广度模块 `analysis/market_breadth.py`（上涨占比、VWAP 上方占比、中位数、离散度等）并测试；指数/历史行业缺失，BLOCKED。
@@ -66,6 +66,10 @@
 - E05（2024，Top5/10/20/50，净收益）：全部候选为负。random_pool Top50 -0.292%/日；r1_legacy Top20 -0.402%/日；s1_legacy Top20 -0.660%；vwap_pullback Top50 -0.485%；volume_price Top50 -0.781%；simple_momentum Top50 -1.304%；low_volatility 因机械选中涨停横盘股大量拒单，Top50 -3.158%/日（涨停跳过 7,696 次 / 成交 2,837 笔）。**无组合达扣费正收益门槛**。
 - R1/R2/R3：2021 日均净 -0.428%/-0.338%/-0.337%（R1 NW t -15.07）；2022 -0.459%/-0.568%/-0.625%（R1 t -7.59）；叠加 2023 R1 -0.269%，三年均显著亏损。
 - 工程：`panel.build_eval_panel` 支持 `chunk_dir` 分块落盘；`run_factor_validation.py` 支持 `--from-panel`；修复 `evaluate_panel` 混入字符串列 `vwap_pattern` 的问题；新增 `analysis/patterns.py`、`analysis/baselines.py`、`scripts/run_pattern_analysis.py`、`scripts/run_baseline_compare.py`。
+
+## 政策变更（2026-12-21）
+
+- 用户确认“不买 ST”适用于未知 ST：默认严格剔除未知 ST，`exclude_unknown_st: true` 已生效（config、config.py 缺省、批量套件/单信号脚本默认）；`--no-drop-unknown-st` 或 `st_ab_keep_unknown` 可显式保留未知做对照。此前已跑 E01–E06/R 数字为旧“保留未知”口径，严格池结果待补跑。
 
 ## 复现命令
 

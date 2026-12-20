@@ -13,13 +13,13 @@ A 股尾盘买入策略研究系统。口径：**T 日尾盘信号 → T 日尾�
 >
 > 第二轮代码复审响应（2026-12-19）：已修复零量成交、`next_close` 回款时序、账户 NAV/顺延/首日回撤、cutoff 股票池、跨窗老股、缺失因子、安慰剂抽样与市值中性化等 13 项检查问题；复审 `audit_checks.py` **13/13 PASS**。修复后 2024 S1 日均 -0.7628%、2023 R1 日均 -0.2690%，结论不变。详见 `docs/REVIEW_RESPONSE.md`。
 >
-> 研究补项（2026-12-20）：R10 as-of 因子库（全天累计 VWAP、固定时钟回看等，旧 9 因子保留标注）、R11 元数据/单位/ST 未知比例审计、R12 Pearson/RankIC 分列 + HAC + 块 bootstrap + 年度/全局 FDR、R14 配置统一与 `run_manifest.json` 输出指纹；E01/E06 真实 2024 S1 收益分解显示亏损主体为收盘→次日开盘（-0.4226%/日，入场→收盘 -0.1289%/日，合计毛 -0.5481%/日），延后到 T+1 11:30 毛收益仍为 -0.2364%/日、扣费后不成立；真实 2024 as-of 面板（1,225,823 行、240 日）已完成 E02/E03/E05：VWAP 形态除不显著的持续走强（+0.026%/日）外均跑输同池，E02 否决；APL20 RankIC +0.060 但 Q5 多头端毛收益仅 +0.020%/日、APL10/20 相关 0.81，放量上涨超额 -0.089%/日，E03 不纳入；E05 全部预登记候选净收益为负（最好 random_pool Top50 -0.292%/日、r1_legacy Top20 -0.402%/日），无组合达扣费正收益门槛；2021/2022 R 信号亦显著亏损。E04 等权市场广度模块已完成，指数/行业子项 BLOCKED。全量测试 **112 passed**。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`、`docs/FACTOR_DICTIONARY.md`、`docs/EXPERIMENT_REGISTRY.md`、`docs/DATA_ASSUMPTIONS.md`。
+> 研究补项（2026-12-20）：R10 as-of 因子库（全天累计 VWAP、固定时钟回看等，旧 9 因子保留标注）、R11 元数据/单位/ST 未知比例审计、R12 Pearson/RankIC 分列 + HAC + 块 bootstrap + 年度/全局 FDR、R14 配置统一与 `run_manifest.json` 输出指纹；E01/E06 真实 2024 S1 收益分解显示亏损主体为收盘→次日开盘（-0.4226%/日，入场→收盘 -0.1289%/日，合计毛 -0.5481%/日），延后到 T+1 11:30 毛收益仍为 -0.2364%/日、扣费后不成立；真实 2024 as-of 面板（1,225,823 行、240 日）已完成 E02/E03/E05：VWAP 形态除不显著的持续走强（+0.026%/日）外均跑输同池，E02 否决；APL20 RankIC +0.060 但 Q5 多头端毛收益仅 +0.020%/日、APL10/20 相关 0.81，放量上涨超额 -0.089%/日，E03 不纳入；E05 全部预登记候选净收益为负（最好 random_pool Top50 -0.292%/日、r1_legacy Top20 -0.402%/日），无组合达扣费正收益门槛；2021/2022 R 信号亦显著亏损。E04 等权市场广度模块已完成，指数/行业子项 BLOCKED。全量测试 **114 passed**。详见 `docs/RESEARCH_UPDATE_2026-12-20.md`、`docs/FACTOR_DICTIONARY.md`、`docs/EXPERIMENT_REGISTRY.md`、`docs/DATA_ASSUMPTIONS.md`。
 
 ## 快速开始
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 112 passed
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 114 passed
 .\.venv\Scripts\python.exe scripts\check_data.py # 检查本机离线数据
 ```
 
@@ -89,7 +89,7 @@ tests/        synthetic 逻辑测试 + live 真实数据测试（缺数据 skip�
 ## 关键口径（不可违反）
 
 - bar 标签 = 区间结束；沪深 241 根/日；**北交所排除**。
-- **不买 ST**；创业板/科创板 2025 年前 ST 不可判定 → 研究基线默认保留并标 `st_known=False`（2024 年末沪深范围内未知占比约 38.6%）；实盘/模拟盘执行口径应使用 `drop_unknown_st=True` 严格剔除未知。
+- **不买 ST，且严格剔除未知 ST**（2026-12-21 用户确认）：创业板/科创板 2025 年前 ST 不可判定，`exclude_unknown_st: true` 为默认，`st_known=False` 的股票不可买（2024 年末约 38.6% 的创业板/科创板样本因此被剔除）；仅显式设为 `false` 时保留未知做研究对照。注：此前已发布的 E01–E06/R 回测数字为旧“保留未知”研究基线口径，严格池数字尚未重跑，不得直接混引。
 - `pct_chg` 为**小数单位**（0.01=1%），`_pre_close` 显式传 `pct_unit`，不按数值猜单位；费用为统一费率假设（约 0.20%/往返），非逐年历史官方费率。
 - 成交价用不复权原始价；**不用前复权价当成交价**。
 - 停牌填充 bar（241 根全 0）**不得当可交易 bar**。
