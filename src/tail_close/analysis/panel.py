@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import gc
+import shutil
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -43,6 +45,7 @@ def build_eval_panel(
     drop_unknown_st: bool = False,
     factor_family: str = "legacy",
     include_segments: bool = False,
+    chunk_dir: Path | None = None,
 ) -> pd.DataFrame:
     """逐日构造因子面板（长表）。每行 = 一个交易日的一只可交易股票。
 
@@ -52,13 +55,20 @@ def build_eval_panel(
       - both：两族并列输出。
     include_segments: 追加 `ret_entry_to_close` 与 `ret_close_to_next_open` 两段收益，
                       与 `fwd_ret` 使用同一复权因子口径，便于 E01 收益来源分解。
+    chunk_dir: 可选，逐日面板先落盘为 parquet 再在末尾合并，显著降低全年 as-of 面板构建的内存峰值。
     """
     if factor_family not in {"legacy", "asof", "both"}:
         raise ValueError("factor_family 必须是 legacy/asof/both")
     days = [d for d in dataset.daily_days() if start <= d <= end]
     st_dir = st_dir or DEFAULT_ST_DIR
     entry_label = _next_label(cutoff)
-    rows = []
+    rows: list = []
+    chunk_files: list[Path] = []
+    if chunk_dir is not None:
+        chunk_dir = Path(chunk_dir)
+        if chunk_dir.exists():
+            shutil.rmtree(chunk_dir)
+        chunk_dir.mkdir(parents=True, exist_ok=True)
     vol_history: deque = deque(maxlen=20)
     load_prefix = getattr(dataset, "load_minute_prefix", None)
 
@@ -88,12 +98,17 @@ def build_eval_panel(
                 prefix = _minute_standardize(load_prefix(day, int(day[:4]), cutoff))
             else:
                 prefix = minute_day
+            # 只保留 as-of 因子计算所需列，避免把 board/source/convention 等字符串列长期留在内存
+            need_cols = [c for c in ("timestamp", "security_id", "open", "high", "low", "close", "volume", "amount", "pre_close")
+                         if c in prefix.columns]
+            prefix = prefix[need_cols]
             if vol_history:
                 avg20 = pd.concat(list(vol_history), axis=1).mean(axis=1)
                 prev_asof = pd.DataFrame({"avg_volume_20": avg20})
             else:
                 prev_asof = None
             factor_frames.append(compute_asof_factors(prefix, cutoff, prev_daily=prev_asof))
+            prefix = None
         factors = factor_frames[0]
         if len(factor_frames) == 2:
             factors = factors.join(factor_frames[1], how="outer")
@@ -125,10 +140,24 @@ def build_eval_panel(
         p["board"] = p.index.map(lambda s: pool["board"].get(s, ""))
         p = p.reset_index()
         p["trade_date"] = day
-        rows.append(p)
+        if chunk_dir is not None:
+            chunk_files.append(chunk_dir / f"{len(chunk_files):05d}.parquet")
+            p.to_parquet(chunk_files[-1], index=False)
+            del p, minute_day, tail, daily_day, daily_prev, factors
+            if i % 10 == 0:
+                gc.collect()
+        else:
+            rows.append(p)
 
-    if not rows:
-        return pd.DataFrame()
+    if chunk_dir is not None:
+        if not chunk_files:
+            return pd.DataFrame()
+        out = pd.concat((pd.read_parquet(f) for f in chunk_files), ignore_index=True)
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+    else:
+        if not rows:
+            return pd.DataFrame()
+        out = pd.concat(rows, ignore_index=True)
     factor_cols = list(FACTOR_COLUMNS) if factor_family == "legacy" else None
     if factor_family == "asof":
         factor_cols = list(ASOF_COLUMNS)
@@ -138,9 +167,13 @@ def build_eval_panel(
     label_cols = ["fwd_ret"]
     if include_segments:
         label_cols += ["ret_entry_to_close", "ret_close_to_next_open"]
-    out = pd.concat(rows, ignore_index=True)
     keep = [c for c in base_cols + factor_cols + label_cols if c in out.columns]
-    return out[keep]
+    out = out[keep]
+    # 低基数文本列转 category，显著降低 2024 全年面板（约 100 万行）常驻内存
+    for c in ("security_id", "board", "vwap_pattern"):
+        if c in out.columns:
+            out[c] = out[c].astype("category")
+    return out
 
 
 def evaluate_panel(
@@ -162,6 +195,8 @@ def evaluate_panel(
                 c for c in panel.columns
                 if c not in meta and pd.api.types.is_numeric_dtype(panel[c])
             ]
+    # 只允许数值因子进入 IC/分层计算；字符串分类列（如 vwap_pattern）不得混入
+    factor_cols = [c for c in factor_cols if c in panel.columns and pd.api.types.is_numeric_dtype(panel[c])]
     use = panel[panel["tradable"]].dropna(subset=[ret_col]) if "tradable" in panel.columns else panel.dropna(subset=[ret_col])
     if use.empty:
         return {
