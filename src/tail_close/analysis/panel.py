@@ -152,7 +152,7 @@ def evaluate_panel(
     """面板 → RankIC/Pearson IC 序列、汇总、分层收益、逐日相关均值与 pooled 相关矩阵。"""
     if factor_cols is None:
         factor_cols = [c for c in FACTOR_COLUMNS if c in panel.columns]
-        factor_cols += [c for c in ASOF_FACTOR_COLUMNS if c in panel.columns and c not in factor_cols]
+        factor_cols += [c for c in ASOF_COLUMNS if c in panel.columns and c not in factor_cols]
         if not factor_cols:
             meta = {
                 "trade_date", "security_id", "board", "tradable", "is_st", "st_known",
