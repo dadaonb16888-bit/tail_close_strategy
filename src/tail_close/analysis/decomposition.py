@@ -22,10 +22,12 @@ from tail_close.backtest.pipeline import (
     _limit_table_for,
     _load_minute_day,
     _minute_standardize,
+    _pool_minute_frame,
     _pre_close,
     _round_limit,
     limit_rate,
 )
+from tail_close.data.corporate_actions import panel_adjustment_columns
 from tail_close.data.limits import limit_series
 from tail_close.data.sessions import board_of
 from tail_close.data.tail_slice import extract_tail_slice
@@ -100,8 +102,9 @@ def run_decomposition(
         limit_table = _limit_table_for(limit_dir, day[:4], limit_cache)
         up_day, down_day = limit_series(limit_table, day, daily_day.index)
 
+        pool_minute = _pool_minute_frame(dataset, minute_day, day, int(day[:4]), spec.cutoff_str)
         pool = build_tradable_pool(
-            minute_day, daily_day.reset_index(), st_dir, day,
+            pool_minute, daily_day.reset_index(), st_dir, day,
             exclude_st=exclude_st, drop_unknown_st=drop_unknown_st, cutoff=spec.cutoff_str,
         ).set_index("security_id")
         eligible = pool["tradable"]
@@ -120,11 +123,7 @@ def run_decomposition(
         next_open = daily_next["open"].reindex(selected).astype(float)
         adj_t = _adj_series(daily_day)
         adj_n = _adj_series(daily_next)
-        ratio = pd.Series(1.0, index=selected)
-        if adj_t is not None and adj_n is not None:
-            a0 = adj_t.reindex(selected)
-            a1 = adj_n.reindex(selected)
-            ratio = (a1 / a0).where((a0 > 0) & (a1 > 0), 1.0)
+        ratio, adj_valid, adj_status = panel_adjustment_columns(adj_t, adj_n, pd.Index(selected))
 
         clock_prices = _clock_price_frame(dataset, next_day, exit_clocks).reindex(columns=selected)
 
@@ -148,12 +147,14 @@ def run_decomposition(
                 "reject_reason": reason,
                 "close_t": float(close_t.get(sid, np.nan)),
                 "next_open": float(next_open.get(sid, np.nan)),
-                "adj_ratio": float(ratio.get(sid, 1.0)),
+                "adj_ratio": float(ratio.get(sid, np.nan)),
+                "adj_valid": bool(adj_valid.get(sid, False)),
+                "adj_status": str(adj_status.get(sid, "")),
             }
             if ok:
                 close_val = float(close_t.get(sid, np.nan))
                 open_next = float(next_open.get(sid, np.nan))
-                ratio_v = float(ratio.get(sid, 1.0))
+                ratio_v = float(ratio.get(sid, np.nan))
                 r_entry_close = close_val / px_in - 1.0 if close_val > 0 else np.nan
                 r_close_open = open_next * ratio_v / close_val - 1.0 if close_val > 0 else np.nan
                 total_open = open_next * ratio_v / px_in - 1.0 if open_next > 0 else np.nan

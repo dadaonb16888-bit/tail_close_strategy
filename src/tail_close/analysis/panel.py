@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from tail_close.backtest.pipeline import _daily_panel, _load_minute_day, _minute_standardize
+from tail_close.backtest.pipeline import _daily_panel, _load_minute_day, _minute_standardize, _pool_minute_frame
+from tail_close.data.corporate_actions import panel_adjustment_columns
 from tail_close.data.tail_slice import extract_tail_slice
 from tail_close.data.universe import build_tradable_pool
 from tail_close.factors.asof_factors import ASOF_COLUMNS, compute_asof_factors
@@ -84,8 +85,9 @@ def build_eval_panel(
         if "volume" in daily_prev.columns:
             vol_history.append(pd.to_numeric(daily_prev["volume"], errors="coerce").astype(float))
 
+        pool_minute = _pool_minute_frame(dataset, minute_day, day, int(day[:4]), cutoff)
         pool = build_tradable_pool(
-            minute_day, daily_day.reset_index(), st_dir, day,
+            pool_minute, daily_day.reset_index(), st_dir, day,
             exclude_st=exclude_st, drop_unknown_st=drop_unknown_st,
             cutoff=cutoff,
         ).set_index("security_id")
@@ -118,13 +120,11 @@ def build_eval_panel(
         entry = tail[tail["timestamp"].dt.strftime("%H:%M") == entry_label].set_index("security_id")["close"]
         entry = entry.reindex(factors.index).astype(float)
         exit_ = daily_next["open"].reindex(factors.index) if "open" in daily_next.columns else pd.Series(dtype=float)
-        # 含公司行为的总回报：用买入日与卖出日的复权因子之比调整
-        if "adj_factor" in daily_day.columns and "adj_factor" in daily_next.columns:
-            adj_in = pd.to_numeric(daily_day["adj_factor"], errors="coerce").reindex(factors.index)
-            adj_out = pd.to_numeric(daily_next["adj_factor"], errors="coerce").reindex(factors.index)
-            ratio = (adj_out / adj_in).where((adj_out > 0) & (adj_in > 0), 1.0)
-        else:
-            ratio = pd.Series(1.0, index=factors.index)
+        # 含公司行为的总回报：用买入日与卖出日的复权因子之比调整。
+        # 任一端缺失或非正 → fwd_ret/分段收益置 NaN 并记录 adj_valid/adj_status，禁止静默补 1。
+        adj_in = daily_day["adj_factor"] if "adj_factor" in daily_day.columns else None
+        adj_out = daily_next["adj_factor"] if "adj_factor" in daily_next.columns else None
+        ratio, adj_valid, adj_status = panel_adjustment_columns(adj_in, adj_out, factors.index)
         fwd = exit_.astype(float) * ratio / entry - 1.0
 
         p = factors.copy()
@@ -137,7 +137,12 @@ def build_eval_panel(
         p["tradable"] = pool["tradable"].reindex(p.index).fillna(False).astype(bool)
         p["is_st"] = pool["is_st"].reindex(p.index).fillna(False).astype(bool)
         p["st_known"] = pool["st_known"].reindex(p.index).fillna(False).astype(bool)
+        p["suspended"] = pool["suspended"].reindex(p.index).fillna(False).astype(bool)
+        p["in_daily"] = pool["in_daily"].reindex(p.index).fillna(False).astype(bool)
+        p["volume_window_complete"] = pool["volume_window_complete"].reindex(p.index).fillna(False).astype(bool)
         p["board"] = p.index.map(lambda s: pool["board"].get(s, ""))
+        p["adj_valid"] = adj_valid.reindex(p.index).fillna(False).astype(bool)
+        p["adj_status"] = adj_status.reindex(p.index).fillna("").astype(str)
         p = p.reset_index()
         p["trade_date"] = day
         if chunk_dir is not None:
@@ -163,7 +168,10 @@ def build_eval_panel(
         factor_cols = list(ASOF_COLUMNS)
     elif factor_family == "both":
         factor_cols = list(dict.fromkeys(list(FACTOR_COLUMNS) + list(ASOF_COLUMNS)))
-    base_cols = ["trade_date", "security_id", "board", "tradable", "is_st", "st_known"]
+    base_cols = [
+        "trade_date", "security_id", "board", "tradable", "is_st", "st_known",
+        "suspended", "in_daily", "volume_window_complete", "adj_valid", "adj_status",
+    ]
     label_cols = ["fwd_ret"]
     if include_segments:
         label_cols += ["ret_entry_to_close", "ret_close_to_next_open"]
@@ -189,6 +197,7 @@ def evaluate_panel(
         if not factor_cols:
             meta = {
                 "trade_date", "security_id", "board", "tradable", "is_st", "st_known",
+                "suspended", "in_daily", "volume_window_complete", "adj_valid", "adj_status",
                 ret_col, "fwd_ret", "ret_entry_to_close", "ret_close_to_next_open", "vwap_pattern",
             }
             factor_cols = [
