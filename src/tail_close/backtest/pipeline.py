@@ -81,6 +81,7 @@ class BacktestConfig:
     min_listing_days: int | None = None  # 上市不足 N 个交易日的新股剔除（需 listing.parquet；默认不过滤）
     size_neutral: bool = False         # 打分前做 板块×市值 中性化（有 mktcap 表用 float_mv，否则仅板块）
     cash_constrained: bool = False     # True：单一现金账户约束；False：每笔独立定额（默认）
+    max_participation: float | None = 0.10  # 单笔最多吃掉入场分钟成交量的比例（volume=股）
     cost: CostModel = field(default_factory=CostModel)
 
 
@@ -108,6 +109,33 @@ def _load_minute_day(dataset, day: str, year: int) -> pd.DataFrame:
     if callable(fn):
         return fn(day, year)
     return dataset.load_minute_day(day, year)
+
+
+def _has_morning_data(minute_day: pd.DataFrame) -> bool:
+    if minute_day.empty or "timestamp" not in minute_day.columns:
+        return False
+    ts = pd.to_datetime(minute_day["timestamp"])
+    mins = ts.dt.hour * 60 + ts.dt.minute
+    return bool(mins.min() <= 9 * 60 + 35)
+
+
+def _pool_minute_frame(dataset, minute_day: pd.DataFrame, day: str, year: int, cutoff: str) -> pd.DataFrame:
+    """为股票池停牌判定提供「截至 cutoff 的可见累计成交量」数据。
+
+    若已有的 minute_day 已是全天数据（含早盘）直接复用；若只是尾盘切片且数据源支持
+    `load_minute_prefix`，则加载 09:30..cutoff 前缀数据；否则返回尾盘切片并由
+    build_tradable_pool 显式标记 volume_window_complete=False（零量保守判停牌）。
+    """
+    if _has_morning_data(minute_day):
+        return minute_day
+    fn = getattr(dataset, "load_minute_prefix", None)
+    if callable(fn):
+        try:
+            prefix = fn(day, year, cutoff)
+        except TypeError:
+            prefix = fn(day, year, end_clock=cutoff)
+        return _minute_standardize(prefix)
+    return minute_day
 
 
 def _daily_panel(df: pd.DataFrame) -> pd.DataFrame:
@@ -205,6 +233,7 @@ def run_backtest(
     ledger = PortfolioLedger(
         config.cost,
         initial_cash=config.capital if config.cash_constrained else None,
+        max_participation=config.max_participation,
     )
 
     if st_dir is None:
@@ -244,8 +273,9 @@ def run_backtest(
 
         tail = extract_tail_slice(minute_day)
         if not tail.empty:
+            pool_minute = _pool_minute_frame(dataset, minute_day, day, int(day[:4]), spec.cutoff_str)
             pool = build_tradable_pool(
-                minute_day, daily_day.reset_index(), st_dir, day,
+                pool_minute, daily_day.reset_index(), st_dir, day,
                 exclude_st=config.exclude_st, drop_unknown_st=config.drop_unknown_st,
                 cutoff=spec.cutoff_str,
             )
