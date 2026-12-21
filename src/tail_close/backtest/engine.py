@@ -66,6 +66,10 @@ class Trade:
     net_return: float | None = None
     note: str = ""
     account_return: float | None = None
+    requested_shares: int | None = None
+    filled_shares: int | None = None
+    available_volume: float | None = None
+    partial_fill: bool | None = None
 
 
 def simulate_day(

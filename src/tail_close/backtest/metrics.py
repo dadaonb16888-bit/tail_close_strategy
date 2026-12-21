@@ -51,17 +51,30 @@ def performance_stats(daily_returns: pd.Series, periods_per_year: int = TRADING_
 
 
 def daily_portfolio_returns(trades: pd.DataFrame) -> pd.Series:
-    """把逐笔成交表（含 trade_date/status/net_return）汇总成逐日等权组合收益。
+    """把逐笔成交表（含 trade_date/status/net_return）汇总成逐日等权交易收益。
 
     规则：当日 FILLED 的交易等权平均；没有成交的交易日不补 0（由调用方决定如何对齐日历）。
+    注意：`account_return` 是账户累计收益率、且只出现在有交易行情的日期，不能当作逐日收益；
+    传入包含非空 `account_return` 的成交表会直接报错。账户逐日收益请使用完整 NAV 序列的
+    `nav["daily_return"]`（含无交易日与顺延盯市日，见 `nav_daily_returns`）。
     """
     if trades.empty:
         return pd.Series(dtype="float64")
-    # 新账本提供账户口径的累计收益率；与逐笔交易等权平均严格区分
     if "account_return" in trades.columns and trades["account_return"].notna().any():
-        acct = trades.dropna(subset=["account_return"])
-        return acct.groupby("trade_date")["account_return"].last().sort_index().astype("float64")
+        raise ValueError(
+            "account_return 是累计收益且不含无交易日，不能推断逐日收益；"
+            "请使用完整 NAV 的 daily_return，或显式删除 account_return 后仅做逐笔归因"
+        )
     filled = trades[trades["status"] == "FILLED"].dropna(subset=["net_return"])
     if filled.empty:
         return pd.Series(dtype="float64")
     return filled.groupby("trade_date")["net_return"].mean().sort_index()
+
+
+def nav_daily_returns(nav: pd.DataFrame) -> pd.Series:
+    """从完整 NAV 表取账户逐日收益（含无交易日 0 与顺延持仓盯市），index=trade_date。"""
+    if nav is None or nav.empty:
+        return pd.Series(dtype="float64")
+    if "daily_return" not in nav.columns:
+        raise KeyError("NAV 表缺少 daily_return 列")
+    return nav.set_index("trade_date")["daily_return"].astype("float64").sort_index()

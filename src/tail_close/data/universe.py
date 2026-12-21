@@ -159,13 +159,19 @@ def suspension_flags(
 
     盘中股票池不得读取收盘集合竞价（15:00）或 cutoff 之后的成交量；
     因此只统计截至 `cutoff`（默认剔除 15:00 bar；无时间戳时剔除每组末行）的可见 bar。
+    返回 `volume_asof`（截至信号时点的累计成交量）与 `volume_window_complete`
+    （输入是否包含早盘数据；仅尾盘切片时为 False，零量停牌判定需显式披露）。
     """
+    empty_cols = ["security_id", "bars", "volume", "volume_asof", "suspended", "volume_window_complete"]
     if minute_day.empty:
-        return pd.DataFrame(columns=["security_id", "bars", "volume", "suspended"])
+        return pd.DataFrame(columns=empty_cols)
     df = minute_day
+    window_complete = True
     if "timestamp" in df.columns:
         ts = pd.to_datetime(df["timestamp"])
         mins = ts.dt.hour * 60 + ts.dt.minute
+        # 是否包含早盘（开盘竞价/上午连续竞价）数据；尾盘切片从 14:20 起，需显式标记
+        window_complete = bool(mins.min() <= 9 * 60 + 35) if len(mins) else False
         if cutoff is not None:
             df = df[mins <= _clock_minutes(cutoff)]
         else:
@@ -175,14 +181,16 @@ def suspension_flags(
         # 无时间戳的合成/简化输入：每个证券最后一行视为收盘 bar，不用于盘中停牌判定
         df = df.iloc[:-1] if len(df) == expected_bars else df.groupby("security_id", sort=False).head(-1)
     if df.empty:
-        return pd.DataFrame(columns=["security_id", "bars", "volume", "suspended"])
+        return pd.DataFrame(columns=empty_cols)
     g = (
         df.assign(volume=pd.to_numeric(df["volume"], errors="coerce").fillna(0))
         .groupby("security_id")
         .agg(bars=("volume", "size"), volume=("volume", "sum"))
         .reset_index()
     )
-    g["suspended"] = g["volume"] == 0
+    g["volume_asof"] = g["volume"]
+    g["suspended"] = g["volume_asof"] <= 0
+    g["volume_window_complete"] = bool(window_complete)
     return g
 
 
@@ -201,14 +209,13 @@ def build_tradable_pool(
     pool = flags[flags["security_id"].map(lambda s: board_of(s) in IN_SCOPE_BOARDS)].copy()
     pool["board"] = pool["security_id"].map(lambda s: board_of(s).value)
     pool["in_daily"] = pool["security_id"].isin(daily_ids)
-    # 真实数据里停牌整行从日线缺失；若日线提供成交量，则以“分钟零量且日线零量/缺失”判停牌，
-    # 避免仅加载尾盘切片时把只在早盘成交的股票误判为全天停牌。
-    if "volume" in daily_day.columns:
-        dv = pd.to_numeric(
-            daily_day.drop_duplicates("security_id").set_index("security_id")["volume"], errors="coerce"
-        )
-        dvol = pool["security_id"].map(dv)
-        pool["suspended"] = pool["suspended"] & (dvol.fillna(0) <= 0)
+    # 严格只用截至 cutoff 的分钟累计成交量判定停牌：
+    # 不再读取当日最终日线成交量来“解锁”停牌（那会引入截止后的未来信息）。
+    # 输入仅含尾盘切片时，volume_window_complete=False 显式标记；零量按停牌保守处理。
+    pool["suspended"] = pool["volume_asof"].isna() | (pd.to_numeric(pool["volume_asof"], errors="coerce") <= 0)
+    pool["suspended_basis"] = ""
+    pool.loc[pool["suspended"] & ~pool["volume_window_complete"].astype(bool), "suspended_basis"] = "zero_volume_window_incomplete"
+    pool.loc[pool["suspended"] & pool["volume_window_complete"].astype(bool), "suspended_basis"] = "zero_volume_asof_cutoff"
     pool["is_st"] = False
     pool["st_known"] = False
     if exclude_st:
@@ -225,8 +232,51 @@ def build_tradable_pool(
     return pool
 
 
+def strict_pool_coverage_by_year_board(panel: pd.DataFrame) -> pd.DataFrame:
+    """严格 ST 池逐年 × 交易板块覆盖分层披露。
+
+    输入为长表（至少含 trade_date/board/tradable/is_st/st_known），通常为 eval panel。
+    输出明确每个板块的原始分母 raw，以及：
+      known_st_rows / st_excluded（已知 ST 剔除）
+      unknown_st_rows（ST 未知剔除）
+      other_excluded（已知非 ST 但因停牌/日线缺失等被剔除）
+      final_tradable（最终可选）
+    满足 raw = st_excluded + unknown_st_rows + other_excluded + final_tradable。
+    """
+    req = {"trade_date", "board", "tradable", "is_st", "st_known"}
+    missing = req - set(panel.columns)
+    if missing:
+        raise KeyError(f"覆盖分层披露缺少列: {sorted(missing)}")
+    if panel.empty:
+        return pd.DataFrame(columns=[
+            "year", "board", "raw", "known_st_rows", "st_excluded", "unknown_st_rows",
+            "other_excluded", "final_tradable", "denominator", "tradable_share",
+        ])
+    d = panel[list(req)].copy()
+    d["year"] = d["trade_date"].astype(str).str[:4]
+    d["tradable"] = d["tradable"].fillna(False).astype(bool)
+    d["is_st"] = d["is_st"].fillna(False).astype(bool)
+    d["st_known"] = d["st_known"].fillna(False).astype(bool)
+    rows = []
+    for (year, board), g in d.groupby(["year", "board"], sort=True):
+        raw = int(len(g))
+        known = int(g["st_known"].sum())
+        st_excl = int((g["is_st"] & g["st_known"]).sum())
+        unknown = int((~g["st_known"]).sum())
+        final = int(g["tradable"].sum())
+        other = int((g["st_known"] & ~g["is_st"] & ~g["tradable"]).sum())
+        # 若严格池规则被破坏（未知 ST 仍可交易），other 可能为负，仍如实披露
+        rows.append({
+            "year": year, "board": board, "raw": raw, "known_st_rows": known,
+            "st_excluded": st_excl, "unknown_st_rows": unknown,
+            "other_excluded": other, "final_tradable": final,
+            "denominator": "raw_rows", "tradable_share": (final / raw) if raw else float("nan"),
+        })
+    return pd.DataFrame(rows)
+
+
 def summarize_pool(pool: pd.DataFrame) -> dict:
-    return {
+    out = {
         "in_scope": int(len(pool)),
         "suspended_filled": int(pool["suspended"].sum()),
         "missing_in_daily": int((~pool["in_daily"]).sum()),
@@ -234,3 +284,6 @@ def summarize_pool(pool: pd.DataFrame) -> dict:
         "st_unknown": int((~pool["st_known"]).sum()),
         "tradable": int(pool["tradable"].sum()),
     }
+    if "volume_window_complete" in pool.columns:
+        out["volume_window_incomplete"] = int((~pool["volume_window_complete"].astype(bool)).sum())
+    return out
