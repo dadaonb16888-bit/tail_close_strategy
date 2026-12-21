@@ -24,7 +24,7 @@
 - 工程：`D:\股票策略\tail_close_strategy`
 - 数据：`D:\BaiduNetdiskDownload\股票`（2010-01-04 ~ 2026-03-13，分钟 43.2 GB）
 - 许可：本地研究可用、不得再分发；已排除北交所、不买 ST；默认严格剔除未知 ST（2026-12-21 确认）
-- 测试：`116 passed`（含 9 个 live 测试、9 个复审回归测试、严格 ST 默认测试、R10/R11/R12/R14/E01/E04 与 E02/E03/E05/分块面板新增测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
+- 测试：`129 passed`（原有 116 项 + Issue #1 13 项合成复审回归测试；含 9 个 live 测试、9 个复审回归测试、严格 ST 默认测试、R10/R11/R12/R14/E01/E04 与 E02/E03/E05/分块面板测试；pytest 需 `--basetemp D:\股票策略\tail_close_strategy\.pytest_tmp` 规避系统 Temp 权限问题）
 
 ## 真实数据结果摘要
 
@@ -77,19 +77,27 @@
 - 2021–2023 R1/R2/R3 严格池重跑（Top50，净）：2021 R1/R2/R3 日均 -0.4076%/-0.4813%/-0.5453%；2022 -0.5450%/-0.8120%/-0.9436%；2023 -0.2753%/-0.3191%/-0.3534%，三年全部显著负收益（NW t 绝对值 5.08–12.99）；2022 严格池较旧口径更深。
 - 工程：新增 `daily_market_table`、`breadth_state_daily`、`breadth_state_summary`、`scripts/run_breadth_analysis.py` 与 2 项测试；全量 `116 passed`。其他年份（2015/2020 等）严格池尚未重跑。
 
+## 2026-12-21 GitHub Issue #1 复审修复（详见 `docs/REVIEW_ISSUE1_RESPONSE_2026-12-21.md`）
+
+- 修复全部 7 项：P0-01 cutoff 后成交量泄漏股票池、P0-02 单边缺失复权因子造成虚假盈亏、P0-03 拆股顺延持仓盯市与结算不一致、P1-04 成交量按股参与率硬约束并记录未成交/部分成交、P1-05 `daily_portfolio_returns` 不再把累计 `account_return` 当逐日收益、P1-06 严格 ST 池逐年×板块覆盖披露、P2-07 市场广度因果阈值与完整交易日联合 HAC。
+- 新增 `tests/test_issue1_regressions.py` 13 项验收/回归测试，全量测试 **129 passed**（2026-12-21）。
+- 修复后同配置重跑严格池 2024 S1 Top50 单基线：日均净 **-0.9000%**（NW t -10.91，11,288 笔；修复前 -0.7208%，11,568 笔）；候选集合 11,996 个完全相同；新增 280 笔容量不足拒单、4,203 笔部分成交、36 条复权异常隔离顺延（8 只股票）；方向与结论不变。
+- 修复后严格池 E05 Top50 重跑：随机对照候选集合 12,000 个与修复前完全一致；random_pool Top50 日均净 **-0.4012%**（NW t -5.60，11,461 笔，修复前 -0.3066%/11,704 笔），全部 7 个预登记组合仍显著负；s1_legacy 重跑 -0.9000% 与单独基线一致。结论仍为尾盘隔夜 long-only 不成立、不进入模拟盘。
+- P1-06 覆盖披露（2024 严格池面板，1,225,823 行）：主板沪可选 395,024（97.20%）、主板深 343,389（95.73%）、创业板 0（323,180 全部 ST 未知）、科创板 0（137,545 全部 ST 未知）；合计可选 738,413（60.24%）。
+
 ## 复现命令
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"
-.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
-.\.venv\Scripts\python.exe scripts\run_metadata_audit.py
-.\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20200101 --end 20201231 --out outputs/phase5_2020 --only-compare
-.\.venv\Scripts\python.exe scripts\run_pattern_analysis.py --panel outputs\validation\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e02_e03_patterns
-.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\e05_baselines
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20210101 --end 20211231 --out outputs\batch_R_2021 --only-compare --signal-set reversal
-.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20220101 --end 20221231 --out outputs\batch_R_2022 --only-compare --signal-set reversal
-.\.venv\Scripts\python.exe scripts\run_breadth_analysis.py --panel outputs\validation_strict_2024\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e04_breadth_strict_2024
+.\\.venv\\Scripts\\python.exe -m pytest -q --basetemp "D:\\股票策略\\tail_close_strategy\\.pytest_tmp"
+.\\.venv\\Scripts\\python.exe scripts\\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
+.\\.venv\\Scripts\\python.exe scripts\\run_metadata_audit.py
+.\\.venv\\Scripts\\python.exe scripts\\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\\decomposition
+.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20240101 --end 20241231 --out outputs\\phase5
+.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20200101 --end 20201231 --out outputs\\phase5_2020 --only-compare
+.\\.venv\\Scripts\\python.exe scripts\\run_pattern_analysis.py --panel outputs\\validation\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e02_e03_patterns
+.\\.venv\\Scripts\\python.exe scripts\\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\\e05_baselines
+.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20210101 --end 20211231 --out outputs\\batch_R_2021 --only-compare --signal-set reversal
+.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20220101 --end 20221231 --out outputs\\batch_R_2022 --only-compare --signal-set reversal
+.\\.venv\\Scripts\\python.exe scripts\\run_breadth_analysis.py --panel outputs\\validation_strict_2024\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e04_breadth_strict_2024
 ```
