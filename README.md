@@ -23,50 +23,50 @@ A 股尾盘买入策略研究系统。口径：**T 日尾盘信号 → T 日尾�
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\\.venv\\Scripts\\python.exe -m pytest -q --basetemp "D:\\股票策略\\tail_close_strategy\\.pytest_tmp"  # 129 passed
-.\\.venv\\Scripts\\python.exe scripts\\check_data.py # 检查本机离线数据
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"  # 129 passed
+.\.venv\Scripts\python.exe scripts\check_data.py # 检查本机离线数据
 ```
 
 有数据的机器上：
 
 ```powershell
 # 0) 检查数据是否就位（退出码 0 才继续）
-.\\.venv\\Scripts\\python.exe scripts\\check_data.py
+.\.venv\Scripts\python.exe scripts\check_data.py
 # 1) ST 表（涨停幅度法 + 2026 横截面）
-.\\.venv\\Scripts\\python.exe scripts\\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
+.\.venv\Scripts\python.exe scripts\build_st_table.py --zip <股票全量数据.zip> --cross-section-dir <2026横截面目录>
 # 1b) 精确涨跌停价表 + 上市退市日期表 + 市值表（回测自动优先使用；缺表时回退近似）
-.\\.venv\\Scripts\\python.exe scripts\\build_limit_table.py --zip <股票全量数据.zip>
-.\\.venv\\Scripts\\python.exe scripts\\build_listing_table.py
-.\\.venv\\Scripts\\python.exe scripts\\build_mktcap_table.py --csv-dir <2026横截面目录> --zip <股票全量数据.zip>
+.\.venv\Scripts\python.exe scripts\build_limit_table.py --zip <股票全量数据.zip>
+.\.venv\Scripts\python.exe scripts\build_listing_table.py
+.\.venv\Scripts\python.exe scripts\build_mktcap_table.py --csv-dir <2026横截面目录> --zip <股票全量数据.zip>
 # 2) 尾盘切片（可选，落盘用）
-.\\.venv\\Scripts\\python.exe scripts\\build_tail_slice.py --start 20150101 --end 20260313
+.\.venv\Scripts\python.exe scripts\build_tail_slice.py --start 20150101 --end 20260313
 # 3) 回测（可选：--neutralize 板块×市值中性化；--cash-constrained 单一现金账户）
-.\\.venv\\Scripts\\python.exe scripts\\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
+.\.venv\Scripts\python.exe scripts\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50
 # 3b) 未知 ST 双池 A/B（Phase 1 验收要求）
-.\\.venv\\Scripts\\python.exe scripts\\run_st_ab.py --start 20240101 --end 20241231 --signal S1
+.\.venv\Scripts\python.exe scripts\run_st_ab.py --start 20240101 --end 20241231 --signal S1
 # 4) 因子检验（IC / 分层 / 相关性）；--factor-family asof|both 启用 R10 新因子
-.\\.venv\\Scripts\\python.exe scripts\\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
+.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
 # 4b) 安慰剂与 FDR（R12：RankIC/Pearson 两族、HAC、年度+全局）
-.\\.venv\\Scripts\\python.exe scripts\\run_placebo_fdr.py --help
+.\.venv\Scripts\python.exe scripts\run_placebo_fdr.py --help
 # 4a) E02/E03 形态与量价分组（读取上一步保存的 asof panel.parquet）
-.\\.venv\\Scripts\\python.exe scripts\\run_pattern_analysis.py --panel outputs\\validation\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e02_e03_patterns
+.\.venv\Scripts\python.exe scripts\run_pattern_analysis.py --panel outputs\validation\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e02_e03_patterns
 # 4b) E05 简单组合对比
-.\\.venv\\Scripts\\python.exe scripts\\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\\e05_baselines
+.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\e05_baselines
 # 4b2) E04 等权市场广度状态分层（严格池真实面板；默认描述性，择时检验用 mode="causal"）
-.\\.venv\\Scripts\\python.exe scripts\\run_breadth_analysis.py --panel outputs\\validation_strict_2024\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e04_breadth_strict_2024
+.\.venv\Scripts\python.exe scripts\run_breadth_analysis.py --panel outputs\validation_strict_2024\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e04_breadth_strict_2024
 # 4b3) 严格 ST 池逐年×板块覆盖披露
-.\\.venv\\Scripts\\python.exe scripts\\report_pool_coverage.py --panel outputs\\validation_strict_2024\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\pool_coverage
+.\.venv\Scripts\python.exe scripts\report_pool_coverage.py --panel outputs\validation_strict_2024\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\pool_coverage
 # 4c) 元数据与 ST 未知比例审计（R11）
-.\\.venv\\Scripts\\python.exe scripts\\run_metadata_audit.py
+.\.venv\Scripts\python.exe scripts\run_metadata_audit.py
 # 4d) 收益分段与退出时点实验（E01/E06）
-.\\.venv\\Scripts\\python.exe scripts\\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\\decomposition
+.\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
 # 5) 信号对比（S1/S2/S3）与参数敏感性（批量套件一次读取全部场景）
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20150101 --end 20151231 --out outputs/phase5_2015 --only-compare
-.\\.venv\\Scripts\\python.exe scripts\\compare_signals.py --start 20240101 --end 20241231 --top-n 50
-.\\.venv\\Scripts\\python.exe scripts\\run_sensitivity.py --start 20240101 --end 20241231 --signal S1
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs/phase5
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20150101 --end 20151231 --out outputs/phase5_2015 --only-compare
+.\.venv\Scripts\python.exe scripts\compare_signals.py --start 20240101 --end 20241231 --top-n 50
+.\.venv\Scripts\python.exe scripts\run_sensitivity.py --start 20240101 --end 20241231 --signal S1
 # 6) 生成验收报告草稿
-.\\.venv\\Scripts\\python.exe scripts\\make_report.py --validation <validation目录> --compare <compare目录> --sensitivity <敏感性csv>
+.\.venv\Scripts\python.exe scripts\make_report.py --validation <validation目录> --compare <compare目录> --sensitivity <敏感性csv>
 ```
 
 数据路径在 `config/data.yaml.example`（复制为 `config/data.yaml` 修改）；不含任何密码或 Token。
