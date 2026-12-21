@@ -74,7 +74,8 @@
 - 2024 E05 预登记组合（Top20/Top50，净）：全部显著为负；最好 random_pool Top50 **-0.3066%**，其次 r1_legacy Top50 -0.5985%，s1_legacy Top50 -0.7208%。
 - 严格池 2024 as-of 面板（240 日、1,225,823 行）与 E02/E03 毛收益：`vwap_full` RankIC -0.0486（HAC t -9.89）、`apl20_asof` +0.0507（9.68）、`rel_volume_asof` -0.0719（-11.06）；E02 仍否决、E03 仍不纳入多头组合。
 - E04 等权广度状态分层：`mkt_above_vwap_share` 低状态（均值 0.139）等权池毛收益 -0.347%/日（相对全样本超额 NW t -4.04），高状态（0.792）+0.384%/日（超额 t 2.03）；`mkt_mom20_mean` 同向但不显著，`mkt_breadth_up` 无区分度。属样本内描述性分层，区间阈值含前视、非择时回测，不改变 long-only 选股结论；指数/历史行业仍 BLOCKED。
-- 工程：新增 `daily_market_table`、`breadth_state_daily`、`breadth_state_summary`、`scripts/run_breadth_analysis.py` 与 2 项测试；全量 `116 passed`。
+- 2021–2023 R1/R2/R3 严格池重跑（Top50，净）：2021 R1/R2/R3 日均 -0.4076%/-0.4813%/-0.5453%；2022 -0.5450%/-0.8120%/-0.9436%；2023 -0.2753%/-0.3191%/-0.3534%，三年全部显著负收益（NW t 绝对值 5.08–12.99）；2022 严格池较旧口径更深。
+- 工程：新增 `daily_market_table`、`breadth_state_daily`、`breadth_state_summary`、`scripts/run_breadth_analysis.py` 与 2 项测试；全量 `116 passed`。其他年份（2015/2020 等）严格池尚未重跑。
 
 ## 复现命令
 
