@@ -34,6 +34,7 @@ from tail_close.backtest.pipeline import (  # noqa: E402
     _limit_table_for,
     _load_minute_day,
     _minute_standardize,
+    _pool_minute_frame,
     _pre_close,
     _round_limit,
     limit_rate,
@@ -134,14 +135,14 @@ def main() -> int:
                 st["ledger"].record_nav(day, daily_day["close"] if "close" in daily_day.columns else None)
             continue
 
+        prefix = _pool_minute_frame(ds, minute_day, day, int(day[:4]), args.cutoff)
         pool = build_tradable_pool(
-            minute_day, daily_day.reset_index(), st_dir, day,
+            prefix, daily_day.reset_index(), st_dir, day,
             exclude_st=scope["exclude_st"], drop_unknown_st=drop_unknown, cutoff=args.cutoff,
         ).set_index("security_id")
         eligible = pool["tradable"].astype(bool)
         prev_daily_vol = daily_prev[["volume", "amount"]].copy()
         legacy = compute_tail_factors(tail, args.cutoff, prev_daily=prev_daily_vol)
-        prefix = _minute_standardize(ds.load_minute_prefix(day, int(day[:4]), args.cutoff))
         if vol_history:
             avg20 = pd.concat(list(vol_history), axis=1).mean(axis=1)
             prev_asof = pd.DataFrame({"avg_volume_20": avg20})
@@ -200,7 +201,11 @@ def main() -> int:
             stats["n_trades"] = int((trades["status"] == "FILLED").sum())
             stats["n_skipped_limit_up"] = int((trades["status"] == "SKIP_LIMIT_UP").sum())
             stats["n_skipped_no_volume"] = int((trades["status"] == "SKIP_NO_VOLUME").sum())
+            stats["n_skipped_liquidity"] = int((trades["status"] == "SKIP_LIQUIDITY").sum())
             stats["n_deferred"] = int((trades["status"] == "DEFERRED").sum())
+            stats["n_deferred_adj_invalid"] = int((trades["status"] == "DEFERRED_ADJ_INVALID").sum())
+            stats["n_adj_anomalies"] = len(st["ledger"].adj_anomalies)
+            stats["n_partial_fill"] = int(trades["partial_fill"].fillna(False).astype(bool).sum()) if "partial_fill" in trades else 0
             cost_scenario(trades).to_csv(d / "cost_scenario.csv")
         stats["portfolio"] = st["portfolio"]
         stats["top_n"] = st["top_n"]

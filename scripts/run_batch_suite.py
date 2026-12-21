@@ -7,7 +7,6 @@
 - 板块×流通市值中性化（--neutralize 等价）
 - 单一现金账户约束（--cash-constrained 等价）
 
-默认严格剔除未知 ST（drop_unknown_st=True）；仅 st_ab_keep_unknown 对照场景显式保留未知。
 每个场景使用独立的 PortfolioLedger，逐日严格按「先卖旧持仓（T+1），再生成当日信号买入」执行。
 用法：
     .venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20240102 --end 20241231
@@ -40,6 +39,7 @@ from tail_close.backtest.pipeline import (  # noqa: E402
     _load_minute_day,
     _mktcap_table_for,
     _minute_standardize,
+    _pool_minute_frame,
     _pre_close,
     _round_limit,
     limit_rate,
@@ -73,7 +73,7 @@ class Scenario:
 
 def build_scenarios(only_compare: bool = False, signal_set: str = "momentum", strict_unknown_st: bool = True) -> list[Scenario]:
     sc: list[Scenario] = []
-    names = ("R1", "R2", "R3") if signal_set == "reversal" else ("S1", "S2", "S3")
+    names = ("R1", "R2", "R3") if signal_set == "reverse" else ("S1", "S2", "S3")
     # 1) 三信号对比
     for s in names:
         sc.append(Scenario(f"cmp_{s}_top50_open", s, 50, "next_open", drop_unknown_st=strict_unknown_st, group="compare"))
@@ -83,7 +83,7 @@ def build_scenarios(only_compare: bool = False, signal_set: str = "momentum", st
     for n in (20, 30, 50, 80, 100):
         for ex in ("next_open", "next_close"):
             sc.append(Scenario(f"sens_S1_top{n}_{ex}", "S1", n, ex, drop_unknown_st=strict_unknown_st, group="sensitivity"))
-    # 3) 未知 ST 双池 A/B（keep 即显式保留未知对照；drop 单独）
+    # 3) 未知 ST 双池 A/B（keep 即 cmp_S1；drop 单独）
     sc.append(Scenario("st_ab_keep_unknown", "S1", 50, "next_open", drop_unknown_st=False, group="st_ab"))
     sc.append(Scenario("st_ab_drop_unknown", "S1", 50, "next_open", drop_unknown_st=True, group="st_ab"))
     # 4) 板块×流通市值中性化
@@ -179,10 +179,11 @@ def main() -> int:
                 st["ledger"].try_close(day, ep, eb, exit_adj=adj_day)
 
         if not tail.empty:
-            # 每个 cutoff 用各自截止时点可见的成交量重建股票池，避免盘中偷看未来量
+            # 每个 cutoff 用各自截止时点可见的累计成交量重建股票池，避免盘中偷看未来量
+            pool_minute = _pool_minute_frame(ds, minute_day, day, int(day[:4]), cutoffs[-1])
             pools = {
                 c: build_tradable_pool(
-                    minute_day, daily_day.reset_index(), st_dir, day,
+                    pool_minute, daily_day.reset_index(), st_dir, day,
                     exclude_st=True, drop_unknown_st=False, cutoff=c,
                 ).set_index("security_id")
                 for c in cutoffs
@@ -285,7 +286,12 @@ def main() -> int:
         if len(trades):
             stats["n_trades"] = int((trades["status"] == "FILLED").sum())
             stats["n_skipped_limit_up"] = int((trades["status"] == "SKIP_LIMIT_UP").sum())
+            stats["n_skipped_no_volume"] = int((trades["status"] == "SKIP_NO_VOLUME").sum())
+            stats["n_skipped_liquidity"] = int((trades["status"] == "SKIP_LIQUIDITY").sum())
             stats["n_deferred"] = int((trades["status"] == "DEFERRED").sum())
+            stats["n_deferred_adj_invalid"] = int((trades["status"] == "DEFERRED_ADJ_INVALID").sum())
+            stats["n_adj_anomalies"] = len(ledger.adj_anomalies)
+            stats["n_partial_fill"] = int(trades["partial_fill"].fillna(False).astype(bool).sum()) if "partial_fill" in trades else 0
         stats["group"] = sc.group
         stats["signal"] = sc.signal
         stats["top_n"] = sc.top_n
