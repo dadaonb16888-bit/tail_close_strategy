@@ -1,0 +1,5 @@
+year,board,raw,known_st_rows,st_excluded,unknown_st_rows,other_excluded,final_tradable,denominator,tradable_share
+2024,主板沪,406398,405305,10281,1093,0,395024,raw_rows,0.972012657542606
+2024,主板深,358700,356932,13543,1768,0,343389,raw_rows,0.9573153052690271
+2024,创业板,323180,0,0,323180,0,0,raw_rows,0.0
+2024,科创板,137545,0,0,137545,0,0,raw_rows,0.0
