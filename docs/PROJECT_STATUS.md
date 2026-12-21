@@ -89,15 +89,15 @@
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\\.venv\\Scripts\\python.exe -m pytest -q --basetemp "D:\\股票策略\\tail_close_strategy\\.pytest_tmp"
-.\\.venv\\Scripts\\python.exe scripts\\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
-.\\.venv\\Scripts\\python.exe scripts\\run_metadata_audit.py
-.\\.venv\\Scripts\\python.exe scripts\\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\\decomposition
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20240101 --end 20241231 --out outputs\\phase5
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20200101 --end 20201231 --out outputs\\phase5_2020 --only-compare
-.\\.venv\\Scripts\\python.exe scripts\\run_pattern_analysis.py --panel outputs\\validation\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e02_e03_patterns
-.\\.venv\\Scripts\\python.exe scripts\\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\\e05_baselines
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20210101 --end 20211231 --out outputs\\batch_R_2021 --only-compare --signal-set reversal
-.\\.venv\\Scripts\\python.exe scripts\\run_batch_suite.py --start 20220101 --end 20221231 --out outputs\\batch_R_2022 --only-compare --signal-set reversal
-.\\.venv\\Scripts\\python.exe scripts\\run_breadth_analysis.py --panel outputs\\validation_strict_2024\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\e04_breadth_strict_2024
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"
+.\.venv\Scripts\python.exe scripts\run_factor_validation.py --start 20240101 --end 20241231 --cutoff 14:30 --factor-family asof
+.\.venv\Scripts\python.exe scripts\run_metadata_audit.py
+.\.venv\Scripts\python.exe scripts\run_return_decomposition.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\decomposition
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20240101 --end 20241231 --out outputs\phase5
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20200101 --end 20201231 --out outputs\phase5_2020 --only-compare
+.\.venv\Scripts\python.exe scripts\run_pattern_analysis.py --panel outputs\validation\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e02_e03_patterns
+.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --out outputs\e05_baselines
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20210101 --end 20211231 --out outputs\batch_R_2021 --only-compare --signal-set reversal
+.\.venv\Scripts\python.exe scripts\run_batch_suite.py --start 20220101 --end 20221231 --out outputs\batch_R_2022 --only-compare --signal-set reversal
+.\.venv\Scripts\python.exe scripts\run_breadth_analysis.py --panel outputs\validation_strict_2024\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\e04_breadth_strict_2024
 ```

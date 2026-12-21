@@ -95,10 +95,10 @@
 
 ```powershell
 cd D:\股票策略\tail_close_strategy
-.\\.venv\\Scripts\\python.exe -m pytest -q --basetemp "D:\\股票策略\\tail_close_strategy\\.pytest_tmp"
-.\\.venv\\Scripts\\python.exe scripts\\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\\strict_baseline_2024_post_review
-.\\.venv\\Scripts\\python.exe scripts\\run_baseline_compare.py --start 20240101 --end 20241231 --top-ns 50 --out outputs\\strict_e05_2024_post_review
-.\\.venv\\Scripts\\python.exe scripts\\report_pool_coverage.py --panel outputs\\validation_strict_2024\\cutoff_1430_20240101_20241231_asof\\panel.parquet --out outputs\\pool_coverage
+.\.venv\Scripts\python.exe -m pytest -q --basetemp "D:\股票策略\tail_close_strategy\.pytest_tmp"
+.\.venv\Scripts\python.exe scripts\run_phase1_backtest.py --start 20240101 --end 20241231 --signal S1 --top-n 50 --out outputs\strict_baseline_2024_post_review
+.\.venv\Scripts\python.exe scripts\run_baseline_compare.py --start 20240101 --end 20241231 --top-ns 50 --out outputs\strict_e05_2024_post_review
+.\.venv\Scripts\python.exe scripts\report_pool_coverage.py --panel outputs\validation_strict_2024\cutoff_1430_20240101_20241231_asof\panel.parquet --out outputs\pool_coverage
 ```
 
 ## 七、结论是否改变
