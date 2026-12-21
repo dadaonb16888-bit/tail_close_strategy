@@ -105,11 +105,22 @@ def test_placebo_selection_does_not_depend_on_future_label():
 def test_account_return_deferrals_and_initial_drawdown():
     led = PortfolioLedger(ZERO, initial_cash=10_000)
     led.open_positions(DAYS[0], [SID], pd.Series({SID: 10.0}), None, 1000)
+    led.record_nav(DAYS[0], pd.Series({SID: 10.0}))
     led.try_close(DAYS[1], pd.Series({SID: 9.0}), pd.Series({SID: True}))
+    led.record_nav(DAYS[1], pd.Series({SID: 9.0}))
     led.try_close(DAYS[2], pd.Series({SID: 11.0}), None)
+    led.record_nav(DAYS[2], pd.Series({SID: 11.0}))
     tr = led.to_frame()
     assert len(led.positions) == 0
-    assert round(float(daily_portfolio_returns(tr).iloc[0]), 6) == round(led.cash / 10000 - 1, 6) == 0.01
+    # 账户口径用完整 NAV 逐日收益；逐笔口径需显式去掉累计 account_return 列
+    nav_r = led.nav_frame().set_index("trade_date")["daily_return"]
+    assert nav_r.loc[DAYS[0]] == pytest.approx(0.0)
+    assert nav_r.loc[DAYS[1]] == pytest.approx(-0.01)
+    assert nav_r.loc[DAYS[2]] == pytest.approx(10100 / 9900 - 1)
+    with pytest.raises(ValueError):
+        daily_portfolio_returns(tr)
+    attr = daily_portfolio_returns(tr.drop(columns=["account_return"]))
+    assert attr.iloc[0] == pytest.approx(0.1)
     assert int((tr.status == "DEFERRED").sum()) == 1
     assert round(performance_stats(pd.Series([-0.2]))["max_drawdown"], 6) == -0.2
 

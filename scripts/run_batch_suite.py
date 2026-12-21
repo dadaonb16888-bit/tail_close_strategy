@@ -73,7 +73,7 @@ class Scenario:
 
 def build_scenarios(only_compare: bool = False, signal_set: str = "momentum", strict_unknown_st: bool = True) -> list[Scenario]:
     sc: list[Scenario] = []
-    names = ("R1", "R2", "R3") if signal_set == "reverse" else ("S1", "S2", "S3")
+    names = ("R1", "R2", "R3") if signal_set == "reversal" else ("S1", "S2", "S3")
     # 1) 三信号对比
     for s in names:
         sc.append(Scenario(f"cmp_{s}_top50_open", s, 50, "next_open", drop_unknown_st=strict_unknown_st, group="compare"))
