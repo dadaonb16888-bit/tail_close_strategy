@@ -78,3 +78,19 @@ def nav_daily_returns(nav: pd.DataFrame) -> pd.Series:
     if "daily_return" not in nav.columns:
         raise KeyError("NAV 表缺少 daily_return 列")
     return nav.set_index("trade_date")["daily_return"].astype("float64").sort_index()
+
+def account_metrics(nav: pd.DataFrame) -> dict:
+    """完整账户口径：无有效净值或收益的日期不允许被 dropna 后拼接。"""
+    r = nav_daily_returns(nav)
+    bad = ~np.isfinite(r)
+    if "valuation_status" in nav:
+        bad = bad | nav.set_index("trade_date")["valuation_status"].eq("invalid").reindex(r.index)
+    result = {"account_invalid_days": int(bad.sum()),
+              "account_stale_days": int(nav["valuation_status"].eq("stale").sum()) if "valuation_status" in nav else 0}
+    if bad.any() or r.empty:
+        return {**result, "account_metrics_status": "unavailable"}
+    ast = performance_stats(r)
+    from tail_close.analysis.stats import newey_west_t
+    return {**result, "account_metrics_status": "available",
+            **{"account_" + k: ast.get(k) for k in ("total_return", "annualized_return", "max_drawdown", "avg_daily")},
+            "account_nw_t": newey_west_t(r)["t"] if len(r) > 2 else None}

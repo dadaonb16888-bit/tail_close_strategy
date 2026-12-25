@@ -29,12 +29,13 @@ from tail_close.analysis.stats import bootstrap_ci, newey_west_t  # noqa: E402
 from tail_close.audit.manifest import write_manifest  # noqa: E402
 from tail_close.config import cost_model_from_config, data_root, load_config, scope_from_config  # noqa: E402
 from tail_close.backtest.ledger import PortfolioLedger, daily_summary_from_trades  # noqa: E402
-from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats  # noqa: E402
+from tail_close.backtest.metrics import account_metrics, daily_portfolio_returns, performance_stats  # noqa: E402
 from tail_close.backtest.pipeline import (  # noqa: E402
     _adj_series,
     _cutoff_price,
     _daily_panel,
     _exit_prices_and_blocked,
+    _exit_volumes,
     _limit_table_for,
     _load_minute_day,
     _mktcap_table_for,
@@ -170,13 +171,14 @@ def main() -> int:
         }
         tail = extract_tail_slice(minute_day)
 
+        volumes = {r: _exit_volumes(ds, day, c, minute_day) for r, c in (("next_open", "open"), ("next_close", "close"))}
         adj_day = _adj_series(daily_day)
         # next_open 在开盘卖出（早于尾盘入场），先释放现金；
         # next_close 的卖出发生在 15:00，必须在 14:31 买入尝试之后执行。
         for st in state.values():
             if st["sc"].exit_rule != "next_close":
                 ep, eb = exits[st["sc"].exit_rule]
-                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day)
+                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day, exit_volume=volumes[st["sc"].exit_rule])
 
         if not tail.empty:
             # 每个 cutoff 用各自截止时点可见的累计成交量重建股票池，避免盘中偷看未来量
@@ -232,7 +234,7 @@ def main() -> int:
         for st in state.values():
             if st["sc"].exit_rule == "next_close":
                 ep, eb = exits[st["sc"].exit_rule]
-                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day)
+                st["ledger"].try_close(day, ep, eb, exit_adj=adj_day, exit_volume=volumes[st["sc"].exit_rule])
             st["ledger"].record_nav(day, daily_day["close"] if "close" in daily_day.columns else None)
 
         if (i % 20 == 0) or i == len(days) - 2:
@@ -248,9 +250,10 @@ def main() -> int:
             "next_open": _exit_prices_and_blocked(daily_last, "open", last_day, down_last),
             "next_close": _exit_prices_and_blocked(daily_last, "close", last_day, down_last),
         }
+        volumes = {r: _exit_volumes(ds, last_day, c) for r, c in (("next_open", "open"), ("next_close", "close"))}
         for st in state.values():
             ep, eb = last_exits[st["sc"].exit_rule]
-            st["ledger"].try_close(last_day, ep, eb, exit_adj=_adj_series(daily_last))
+            st["ledger"].try_close(last_day, ep, eb, exit_adj=_adj_series(daily_last), exit_volume=volumes[st["sc"].exit_rule])
             st["ledger"].record_nav(last_day, daily_last["close"] if "close" in daily_last.columns else None)
 
     summary = {}
@@ -270,13 +273,7 @@ def main() -> int:
         r = daily_portfolio_returns(trades.drop(columns=["account_return"], errors="ignore")) if len(trades) else pd.Series(dtype=float)
         stats = performance_stats(r) if len(r) else {"n_days": 0}
         if len(nav) > 1:
-            acct_r = nav.set_index("trade_date")["daily_return"].dropna()
-            ast = performance_stats(acct_r)
-            stats["account_total_return"] = ast.get("total_return")
-            stats["account_annualized_return"] = ast.get("annualized_return")
-            stats["account_max_drawdown"] = ast.get("max_drawdown")
-            stats["account_avg_daily"] = ast.get("avg_daily")
-            stats["account_nw_t"] = newey_west_t(acct_r)["t"] if len(acct_r) > 2 else float("nan")
+            stats.update(account_metrics(nav))
         if len(r):
             stats["nw_t"] = newey_west_t(r)["t"]
             ci = bootstrap_ci(r, block=5)

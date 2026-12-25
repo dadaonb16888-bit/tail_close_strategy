@@ -96,7 +96,7 @@ class _FakeDS:
 @pytest.fixture()
 def fake():
     days = ["20240101", "20240102", "20240103"]
-    minutes = {"20240102": _minute_day("20240102")}
+    minutes = {d: _minute_day(d) for d in ("20240102", "20240103")}
     dailies = {
         "20240101": _daily_row(10.0, 10.0, 10.0),
         "20240102": _daily_row(10.0, 10.5, 10.0),

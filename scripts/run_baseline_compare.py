@@ -26,11 +26,12 @@ from tail_close.analysis.robustness import cost_scenario  # noqa: E402
 from tail_close.analysis.stats import bootstrap_ci, newey_west_t  # noqa: E402
 from tail_close.audit.manifest import write_manifest  # noqa: E402
 from tail_close.backtest.ledger import PortfolioLedger, daily_summary_from_trades  # noqa: E402
-from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats  # noqa: E402
+from tail_close.backtest.metrics import account_metrics, daily_portfolio_returns, performance_stats  # noqa: E402
 from tail_close.backtest.pipeline import (  # noqa: E402
     _adj_series,
     _daily_panel,
     _exit_prices_and_blocked,
+    _exit_volumes,
     _limit_table_for,
     _load_minute_day,
     _minute_standardize,
@@ -79,6 +80,7 @@ def main() -> int:
     ap.add_argument("--end", required=True)
     ap.add_argument("--cutoff", default="14:30")
     ap.add_argument("--top-ns", default="5,10,20,50")
+    ap.add_argument("--cash-constrained", action="store_true", help="每个组合使用独立现金账户")
     ap.add_argument("--capital", type=float, default=1_000_000.0)
     ap.add_argument("--drop-unknown-st", action="store_true")
     ap.add_argument("--out", default=str(ROOT / "outputs" / "e05_baselines"))
@@ -106,7 +108,7 @@ def main() -> int:
             state[name] = {
                 "portfolio": p.name,
                 "top_n": n,
-                "ledger": PortfolioLedger(cost),
+                "ledger": PortfolioLedger(cost, initial_cash=args.capital if args.cash_constrained else None),
             }
 
     days = [d for d in ds.daily_days() if args.start <= d <= args.end]
@@ -125,9 +127,10 @@ def main() -> int:
         limit_table = _limit_table_for(limit_dir, day[:4], limit_cache)
         up_day, down_day = limit_series(limit_table, day, daily_day.index)
         exit_price, exit_blocked = _exit_prices_and_blocked(daily_day, "open", day, down_day)
+        exit_volume = _exit_volumes(ds, day, "open", minute_day)
         adj_day = _adj_series(daily_day)
         for st in state.values():
-            st["ledger"].try_close(day, exit_price, exit_blocked, exit_adj=adj_day)
+            st["ledger"].try_close(day, exit_price, exit_blocked, exit_adj=adj_day, exit_volume=exit_volume)
 
         tail = extract_tail_slice(minute_day)
         if tail.empty:
@@ -161,7 +164,7 @@ def main() -> int:
             selected = sel.index[sel == 1].tolist()
             if not selected:
                 continue
-            budget = args.capital / len(selected)
+            budget = (max(st["ledger"].cash, 0.) if args.cash_constrained else args.capital) / len(selected)
             st["ledger"].open_positions(
                 day, selected, entry_price, entry_blocked, budget,
                 entry_volume=entry_volume, entry_adj=adj_day,
@@ -178,8 +181,10 @@ def main() -> int:
         limit_last = _limit_table_for(limit_dir, last_day[:4], limit_cache)
         _, down_last = limit_series(limit_last, last_day, daily_last.index)
         exit_price, exit_blocked = _exit_prices_and_blocked(daily_last, "open", last_day, down_last)
+        exit_volume = _exit_volumes(ds, last_day, "open")
         for st in state.values():
-            st["ledger"].try_close(last_day, exit_price, exit_blocked, exit_adj=_adj_series(daily_last))
+            st["ledger"].try_close(last_day, exit_price, exit_blocked, exit_adj=_adj_series(daily_last), exit_volume=exit_volume)
+            st["ledger"].record_nav(last_day, daily_last["close"] if "close" in daily_last else None)
 
     summary = {}
     for key, st in state.items():
@@ -193,6 +198,11 @@ def main() -> int:
         daily.to_csv(d / "daily_summary.csv", index=False)
         r = daily_portfolio_returns(trades.drop(columns=["account_return"], errors="ignore")) if len(trades) else pd.Series(dtype=float)
         stats = performance_stats(r) if len(r) else {"n_days": 0}
+        nav = ledger.nav_frame()
+        if len(nav):
+            nav.to_csv(d / "nav.csv", index=False)
+            stats.update(account_metrics(nav))
+        stats["cash_constrained"] = args.cash_constrained
         if len(r):
             stats["nw_t"] = newey_west_t(r)["t"]
             ci = bootstrap_ci(r, block=5)

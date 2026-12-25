@@ -69,7 +69,7 @@ def fake_dataset():
         "20240102": pd.DataFrame(daily_rows_mid),
         "20240103": pd.DataFrame(daily_rows_mid).assign(open=lambda d: d["close"] * 1.01, pre_close=lambda d: d["close"]),
     }
-    return _FakeDataset(["20240101", "20240102", "20240103"], {"20240102": minute}, dailies)
+    return _FakeDataset(["20240101", "20240102", "20240103"], {"20240102": minute, "20240103": _minute_day("20240103", specs)}, dailies)
 
 
 def test_pipeline_end_to_end_synthetic(fake_dataset, tmp_path):

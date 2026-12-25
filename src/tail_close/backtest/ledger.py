@@ -5,7 +5,7 @@
 - 跌停 / 停牌 / 无价格 / 复权因子异常 → 继续持有，下一交易日再试（顺延），直到卖出成功或回测结束；
 - 公司行为统一通过复权因子调整持仓股数：拆股/分红导致的复权比例变化同步体现在
   持仓盯市和卖出结算中，任一端因子缺失或非正则隔离并记录异常，绝不静默补 1；
-- 买入按分钟成交量 × 最大参与率限制股数，记录未成交/部分成交；
+- 买入和卖出按对应分钟成交量 × 最大参与率限制股数，记录未成交/部分成交；
 - 回测结束仍未卖出的持仓标 OPEN_AT_END（不计入 FILLED 收益）。
 """
 from __future__ import annotations
@@ -42,6 +42,11 @@ class Position:
     requested_shares: int | None = None
     available_volume: float | None = None
     partial_fill: bool = False
+    last_mark: float | None = None
+    last_mark_date: str | None = None
+    valuation_valid: bool = True
+    sold_gross: float = 0.0
+    sold_net: float = 0.0
 
     def __post_init__(self) -> None:
         if self.initial_shares <= 0:
@@ -83,16 +88,14 @@ class PortfolioLedger:
         return float(sum(p.buy_amount + p.buy_fee for p in self.positions.values()))
 
     def equity(self, prices: pd.Series | dict | None = None) -> float:
-        """账户权益。prices 缺失时持仓按成本口径；提供则按市价盯市（股数已含复权调整）。"""
-        if prices is None:
-            return float(self.cash + self.open_cost())
+        """账户权益。缺价沿用最近有效估值；复权异常时不可估值。"""
         total = float(self.cash) if self.initial_cash is not None else 0.0
         for sid, pos in self.positions.items():
-            px = prices.get(sid, float("nan")) if hasattr(prices, "get") else float("nan")
-            if px is None or pd.isna(px) or float(px) <= 0:
-                # 缺价时用「经济等价入场价」（考虑已发生的复权比例），避免拆股后误用原价放大权益
-                ratio = pos.last_adj / pos.entry_adj if pos.entry_adj > 0 and pos.last_adj > 0 else 1.0
-                px = pos.entry_price / ratio
+            if not pos.valuation_valid:
+                return float("nan")
+            px = prices.get(sid, float("nan")) if prices is not None else float("nan")
+            if pd.isna(px) or not math.isfinite(float(px)) or float(px) <= 0:
+                px = pos.last_mark if pos.last_mark is not None else pos.entry_price
             total += pos.shares * float(px)
         return float(total)
 
@@ -100,7 +103,18 @@ class PortfolioLedger:
         """记录每日收盘后的现金、持仓市值与账户净值（仅现金约束账户）。"""
         if self.initial_cash is None:
             return
-        eq = self.equity(prices)
+        stale = []
+        invalid = []
+        for sid, pos in self.positions.items():
+            if not pos.valuation_valid:
+                invalid.append(sid)
+                continue
+            px = prices.get(sid, float("nan")) if prices is not None else float("nan")
+            if pd.notna(px) and math.isfinite(float(px)) and float(px) > 0:
+                pos.last_mark, pos.last_mark_date = float(px), str(day)
+            else:
+                stale.append(f"{sid}:{pos.last_mark_date}")
+        eq = self.equity()
         suspended = sum(1 for p in self.positions.values() if p.deferred_days > 0)
         row = {
             "trade_date": str(day),
@@ -108,6 +122,10 @@ class PortfolioLedger:
             "n_positions": len(self.positions),
             "n_deferred_positions": suspended,
             "equity": eq,
+            "market_value": eq - self.cash,
+            "valuation_status": "invalid" if invalid else ("stale" if stale else "valid"),
+            "invalid_positions": "|".join(invalid),
+            "stale_positions": "|".join(stale),
             "account_return": eq / self.initial_cash - 1.0 if self.initial_cash > 0 else float("nan"),
         }
         if self.nav_events and self.nav_events[-1]["trade_date"] == row["trade_date"]:
@@ -119,7 +137,7 @@ class PortfolioLedger:
         if not self.nav_events:
             return pd.DataFrame(columns=["trade_date", "cash", "n_positions", "n_deferred_positions", "equity", "account_return", "daily_return"])
         df = pd.DataFrame(self.nav_events)
-        df["daily_return"] = df["equity"].pct_change()
+        df["daily_return"] = df["equity"].pct_change(fill_method=None)
         if len(df):
             df.loc[df.index[0], "daily_return"] = df.loc[df.index[0], "equity"] / self.initial_cash - 1.0
         return df
@@ -238,7 +256,7 @@ class PortfolioLedger:
                 entry_adj=float(adj_value), last_adj=float(adj_value),
                 adj_tracking=adj_tracking, initial_shares=float(shares),
                 requested_shares=int(requested_shares), available_volume=available_capacity,
-                partial_fill=partial_fill,
+                partial_fill=partial_fill, last_mark=float(px), last_mark_date=trade_date,
             )
             opened += 1
         return opened
@@ -251,6 +269,8 @@ class PortfolioLedger:
         ratio_step = float(adj_now) / float(pos.last_adj)
         if abs(ratio_step - 1.0) > 1e-15:
             pos.shares *= ratio_step
+            if pos.last_mark is not None:
+                pos.last_mark /= ratio_step
         pos.last_adj = float(adj_now)
 
     def try_close(
@@ -259,8 +279,9 @@ class PortfolioLedger:
         exit_price: pd.Series,
         exit_blocked: pd.Series | None,
         exit_adj: pd.Series | None = None,
+        exit_volume: pd.Series | None = None,
     ) -> int:
-        """在 `day` 日尝试卖出所有 T 日及之前买入的持仓，返回当日成功卖出笔数。"""
+        """在 `day` 日尝试卖出所有 T 日及之前买入的持仓，返回当日完全平仓笔数。exit_volume=None 为旧接口未验证成交量模式；生产入口必须提供。"""
         closed = 0
         for sid in sorted(self.positions):
             pos = self.positions[sid]
@@ -284,6 +305,7 @@ class PortfolioLedger:
                     raw = exit_adj.get(sid, float("nan"))
                     adj_status = adjustment_status(None, float(raw) if pd.notna(raw) else None)
 
+            pos.valuation_valid = adj_status == VALID
             if adj_status != VALID:
                 self.adj_anomalies.append({
                     "trade_date": day, "security_id": sid, "phase": "exit",
@@ -302,10 +324,23 @@ class PortfolioLedger:
 
             px = exit_price.get(sid, float("nan"))
             reason = ""
-            if pd.isna(px) or px <= 0:
+            if pd.isna(px) or not math.isfinite(float(px)) or px <= 0:
                 reason = "停牌/无价格"
             elif exit_blocked is not None and bool(exit_blocked.get(sid, False)):
                 reason = "跌停/不可卖"
+            capacity = pos.shares
+            vol = None
+            evidence = "legacy_unverified" if exit_volume is None else "bar_proxy"
+            if exit_volume is not None:
+                vol = exit_volume.get(sid, float("nan"))
+                if pd.isna(vol) or not math.isfinite(float(vol)) or vol <= 0:
+                    evidence = "missing_or_zero"
+                    reason = reason or "退出时点无有效成交量"
+                else:
+                    raw = math.floor(float(vol) * (self.max_participation or 1.0))
+                    capacity = pos.shares if raw >= pos.shares else float(raw // 100 * 100)
+                    if capacity <= 0:
+                        reason = reason or "退出容量不足"
             if reason:
                 pos.deferred_days += 1
                 self.trades.append(
@@ -316,17 +351,29 @@ class PortfolioLedger:
                         entry_price=pos.entry_price,
                         exit_date=day,
                         note=reason,
+                        exit_evidence=evidence, exit_observed_volume=float(vol) if pd.notna(vol) else None,
                     )
                 )
                 continue
 
             sell_px = float(px) * (1 - self.cost.slippage_rate)
-            # 股数已按复权因子逐日调整：卖出金额 = 调整后股数 × 卖出价（含滑点）
-            sell_amount = pos.shares * sell_px
+            sell_amount = capacity * sell_px
             fee = sell_cost(sell_amount, self.cost)
-            net = (sell_amount - pos.buy_amount - pos.buy_fee - fee) / pos.buy_amount
-            cum_ratio = pos.shares / pos.initial_shares if pos.initial_shares > 0 else 1.0
+            pos.sold_gross += capacity * float(px)
+            pos.sold_net += sell_amount - fee
             self.cash += sell_amount - fee
+            remaining = pos.shares - capacity
+            if remaining > 1e-9:
+                pos.shares = remaining
+                pos.deferred_days += 1
+                pos.last_mark, pos.last_mark_date = float(px), str(day)
+                self.trades.append(Trade(pos.entry_date, sid, "PARTIAL_EXIT",
+                    entry_price=pos.entry_price, exit_price=float(px), exit_date=day,
+                    exit_filled_shares=capacity, exit_remaining_shares=remaining,
+                    exit_cash=sell_amount-fee, exit_evidence=evidence, exit_observed_volume=float(vol) if pd.notna(vol) else None, note="退出容量受限，剩余继续持有"))
+                continue
+            net = (pos.sold_net - pos.buy_amount - pos.buy_fee) / pos.buy_amount
+            gross = pos.sold_gross / (pos.initial_shares * pos.entry_price) - 1.0
             del self.positions[sid]
             acct_ret = None
             if self.initial_cash is not None and self.initial_cash > 0:
@@ -342,7 +389,9 @@ class PortfolioLedger:
                     entry_price=pos.entry_price,
                     exit_price=float(px),
                     exit_date=day,
-                    gross_return=float(px) * cum_ratio / pos.entry_price - 1.0,
+                    gross_return=gross,
+                    exit_filled_shares=capacity, exit_remaining_shares=0., exit_cash=sell_amount-fee,
+                    exit_evidence=evidence, exit_observed_volume=float(vol) if pd.notna(vol) else None,
                     net_return=float(net),
                     account_return=acct_ret,
                     requested_shares=pos.requested_shares,
@@ -366,6 +415,7 @@ class PortfolioLedger:
                     trade_date=pos.entry_date,
                     security_id=pos.security_id,
                     status="OPEN_AT_END",
+                    exit_remaining_shares=pos.shares,
                     entry_price=pos.entry_price,
                     requested_shares=pos.requested_shares,
                     filled_shares=int(round(pos.initial_shares)),

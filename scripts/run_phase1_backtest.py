@@ -69,7 +69,7 @@ def main() -> int:
         filled = res.daily.dropna(subset=["mean_net_return"])
         print(f"交易日 {len(res.daily)}，成交笔数 {int(res.daily['n_filled'].sum())}")
         if len(filled):
-            from tail_close.backtest.metrics import daily_portfolio_returns, performance_stats
+            from tail_close.backtest.metrics import account_metrics, daily_portfolio_returns, performance_stats
             from tail_close.analysis.stats import bootstrap_ci, newey_west_t
 
             r = daily_portfolio_returns(res.trades.drop(columns=["account_return"], errors="ignore"))
@@ -77,13 +77,7 @@ def main() -> int:
             stats["nw_t"] = newey_west_t(r)["t"]
             stats["boot_ci"] = bootstrap_ci(r, block=5)
             if res.nav is not None and len(res.nav) > 1:
-                acct_r = res.nav.set_index("trade_date")["daily_return"].dropna()
-                ast = performance_stats(acct_r)
-                stats["account_total_return"] = ast.get("total_return")
-                stats["account_annualized_return"] = ast.get("annualized_return")
-                stats["account_max_drawdown"] = ast.get("max_drawdown")
-                stats["account_avg_daily"] = ast.get("avg_daily")
-                stats["account_nw_t"] = newey_west_t(acct_r)["t"] if len(acct_r) > 2 else None
+                stats.update(account_metrics(res.nav))
             (out / "metrics.json").write_text(__import__("json").dumps(stats, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
             print(f"逐笔日均净收益 {stats['avg_daily']:.4%} | 夏普 {stats['sharpe']:.2f} | 最大回撤 {stats['max_drawdown']:.2%}")
             if "account_avg_daily" in stats:

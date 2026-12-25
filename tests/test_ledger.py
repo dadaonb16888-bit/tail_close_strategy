@@ -65,7 +65,7 @@ def test_cash_constrained_ledger_limits_exposure():
     assert n == 2                               # 第三只因现金不足被跳过
     assert any(t.status == "SKIP_SIZE" for t in led.trades)
     assert led.cash < 1_000.0                   # 现金几乎用光
-    assert led.equity() == pytest.approx(10_000.0, rel=1e-9)
+    assert led.equity() == pytest.approx(led.cash + sum(p.shares * 10 for p in led.positions.values()))
 
     assert led.try_close("20240103", pd.Series({"A": 10.5, "B": 10.2}), None) == 2
     assert len(led.positions) == 0
@@ -140,7 +140,7 @@ def _daily_row(open_, close, pre):
 
 def test_pipeline_defers_exit_on_limit_down_and_exits_next_day(tmp_path):
     days = ["20240101", "20240102", "20240103", "20240104"]
-    minutes = {d: _minute_day(d) for d in ("20240102", "20240103")}
+    minutes = {d: _minute_day(d) for d in ("20240102", "20240103", "20240104")}
     dailies = {
         "20240101": _daily_row(10.0, 10.0, 10.0),
         "20240102": _daily_row(10.0, 10.5, 10.0),

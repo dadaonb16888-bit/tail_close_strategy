@@ -169,6 +169,26 @@ def _minute_standardize(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _exit_volumes(dataset, day, exit_col, minute_day=None):
+    """以 09:30 合并 bar / 15:00 bar 成交量作容量代理，不使用全日总量。
+    缺失、重复标签均不可确认成交。09:30 不是纯竞价量。
+    """
+    label = "09:30" if exit_col == "open" else "15:00"
+    bars = minute_day
+    if bars is None or bars.empty or not (bars["timestamp"].dt.strftime("%H:%M") == label).any():
+        fn = getattr(dataset, "load_minute_at_clocks", None)
+        try:
+            raw = fn(day, int(day[:4]), [label]) if callable(fn) else dataset.load_minute_day(day, int(day[:4]))
+            bars = _minute_standardize(raw) if not raw.empty else raw
+        except (FileNotFoundError, KeyError):
+            return pd.Series(dtype=float)
+    if bars.empty or "volume" not in bars:
+        return pd.Series(dtype=float)
+    rows = bars[bars["timestamp"].dt.strftime("%H:%M") == label]
+    rows = rows.drop_duplicates("security_id", keep=False)
+    return pd.to_numeric(rows.set_index("security_id")["volume"], errors="coerce")
+
+
 def _exit_prices_and_blocked(
     daily: pd.DataFrame,
     exit_col: str,
@@ -269,7 +289,7 @@ def run_backtest(
         # next_open 在当日开盘卖出，早于 14:31 入场；next_close 在 15:00 卖出，
         # 必须等 14:31 入场完成后再卖，不能提前预支收盘回款。
         if config.exit_rule != "next_close":
-            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day)
+            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day, exit_volume=_exit_volumes(dataset, day, exit_col, minute_day))
 
         tail = extract_tail_slice(minute_day)
         if not tail.empty:
@@ -330,7 +350,7 @@ def run_backtest(
             )
 
         if config.exit_rule == "next_close":
-            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day)
+            ledger.try_close(day, exit_price, exit_blocked, exit_adj=adj_day, exit_volume=_exit_volumes(dataset, day, exit_col, minute_day))
 
         ledger.record_nav(day, daily_day["close"] if "close" in daily_day.columns else None)
 
@@ -341,7 +361,7 @@ def run_backtest(
         limit_table_last = _limit_table_for(limit_dir, last_day[:4], limit_cache) if config.use_limit_table else None
         _, down_last = limit_series(limit_table_last, last_day, daily_last.index)
         exit_price, exit_blocked = _exit_prices_and_blocked(daily_last, exit_col, last_day, down_last)
-        ledger.try_close(last_day, exit_price, exit_blocked, exit_adj=_adj_series(daily_last))
+        ledger.try_close(last_day, exit_price, exit_blocked, exit_adj=_adj_series(daily_last), exit_volume=_exit_volumes(dataset, last_day, exit_col))
         ledger.record_nav(last_day, daily_last["close"] if "close" in daily_last.columns else None)
 
     ledger.mark_open_at_end()

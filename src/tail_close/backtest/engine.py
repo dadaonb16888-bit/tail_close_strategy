@@ -70,6 +70,11 @@ class Trade:
     filled_shares: int | None = None
     available_volume: float | None = None
     partial_fill: bool | None = None
+    exit_filled_shares: float | None = None
+    exit_remaining_shares: float | None = None
+    exit_cash: float | None = None
+    exit_evidence: str | None = None
+    exit_observed_volume: float | None = None
 
 
 def simulate_day(
