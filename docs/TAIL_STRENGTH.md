@@ -29,3 +29,21 @@ python -m pytest -q tests/test_issue1_followup.py tests/test_tail_strength.py
 ```
 
 测试用小样本 ZIP/Parquet，覆盖文件读取、未来扰动、容量、广度、等值边界、未平仓和现金核对。合成结果不代表实际表现。
+
+## 先导入，再预检
+
+如果已有逐日 PIT 文件，可以省略两个导入参数。也可以一次性从完整的历史时点长表导入到新目录，表头如下。CSV 为 UTF-8，Parquet 中证券代码也必须是文本。日期为八位数字，布尔值用 0/1 或 True/False。缺失 ST 保持空值，禁止把未知停牌状态填成正常交易。
+
+```text
+trade_date,security_id,is_st,suspended,pre_close,up_limit,down_limit,float_shares,total_shares,adj_factor
+```
+
+```powershell
+python scripts/run_tail_strength.py --root D:/行情 --pit D:/历史时点 --context-source D:/输入/context.csv --calendar D:/输入/calendar.txt --check-only --out outputs/inventory_2024
+```
+
+导入检查日期、唯一键、股本单位关系、价格上下限顺序、证券范围和状态值，生成逐日表、coverage.csv、source.sha256 和 calendar.txt。它不从现有总市值表反推总股本，也不能替代来源方的历史时点核验。输入长表必须与独立日历覆盖完全相同的日期。
+
+预检从 ZIP 目录核对前置 21 日、信号期和至少一个后续退出日，包含跨年退出。缺包、日期遗漏、重复成员或缺分区时，程序写 inventory.json 并以状态码 2 退出。只做文件清点时，ready=true 仅表示必要文件存在。正式回测另行校验文件内容及后续顺延日期。不要复用预检输出目录。
+
+原始行情、身份资料与实验输出保留在本地。复跑时应记录数据来源、权限、时点标签、当前提交和归档校验值。

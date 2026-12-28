@@ -87,6 +87,7 @@ def test_archive_adapter(tmp_path,monkeypatch):
     from zipfile import ZipFile
     pit = tmp_path/"pit"
     pit.mkdir()
+    parts = []
     (pit/"calendar.txt").write_text("\n".join(DAYS))
     data = tmp_path/"A股分钟数据"
     (data/"1m_price_zip").mkdir(parents=True)
@@ -95,15 +96,17 @@ def test_archive_adapter(tmp_path,monkeypatch):
             m,b = sample(day,day<DAYS[21])
             m["security_id"] = SID
             m["trade_date"] = day
-            m.to_parquet(pit/f"{day}.parquet",index=False)
+            parts.append(m)
             daily.writestr(f"1d_price/{day}.parquet",m[["security_id","close","open","volume"]].to_parquet(index=False))
             if b is not None:
                 b["timestamp"] = pd.to_datetime([day+" "+t for t in CLOCK])
                 b["security_id"] = SID
                 minute.writestr(f"{day}.parquet",b.to_parquet(index=False))
+    pd.concat(parts).to_csv(tmp_path/"context.csv",index=False)
     script = Path(__file__).parents[1]/"scripts/run_tail_strength.py"
     out = tmp_path/"results"
-    monkeypatch.setattr("sys.argv",[str(script),"--root",str(tmp_path),"--pit",str(pit),
+    monkeypatch.setattr("sys.argv",[str(script),"--root",str(tmp_path),"--pit",str(tmp_path/"imported"),
+                                     "--calendar",str(pit/"calendar.txt"),"--context-source",str(tmp_path/"context.csv"),
                                      "--start",DAYS[21],"--end",DAYS[21],"--out",str(out)])
     runpy.run_path(str(script),run_name="__main__")
     assert pd.read_csv(out/"summary.csv").status.eq("ok").all()
@@ -115,3 +118,47 @@ def test_star_minimum_and_increment():
         book = PortfolioLedger(CostModel(),initial_cash=100000)
         book.open_positions(DAYS[0],[sid],{sid:10},None,100000,{sid:volume},star_lots=True)
         assert (book.positions[sid].shares if book.positions else 0) == shares
+
+
+def test_calendar_and_missing_cross_year(tmp_path):
+    from zipfile import ZipFile
+    from tail_close.providers.offline_jinyue import OfflineDataset
+    from tail_close.data.tail_inputs import inspect_inputs
+    dates = pd.bdate_range(end="2024-12-31",periods=22).strftime("%Y%m%d").tolist()+["20250102"]
+    (tmp_path/"calendar.txt").write_text("\n".join(dates))
+    ds = OfflineDataset(tmp_path)
+    ds.minute_dir.mkdir(parents=True)
+    with ZipFile(ds.daily_zip,"w") as daily:
+        for d in dates:
+            (tmp_path/f"{d}.parquet").touch()
+            daily.writestr(f"1d_price/{d}.parquet",b"x")
+    with ZipFile(ds.minute_dir/"2024.zip","w") as z:
+        z.writestr("20241231.parquet",b"x")
+    report = inspect_inputs(ds,tmp_path,"20241231","20241231")
+    assert not report["ready"] and report["bad_minute"] == ["20250102"]
+    with ZipFile(ds.minute_dir/"2025.zip","w") as z:
+        z.writestr("20250102.parquet",b"x")
+    assert inspect_inputs(ds,tmp_path,"20241231","20241231")["ready"]
+    (tmp_path/"calendar.txt").write_text("\n".join(dates[:-3]+dates[-2:]))
+    assert "calendar omits" in str(inspect_inputs(ds,tmp_path,"20241231","20241231")["errors"])
+
+
+def test_pit_import_status_and_units(tmp_path):
+    from tail_close.data.tail_inputs import normalize, prepare
+    df,_ = sample(DAYS[0],True)
+    df["security_id"] = "000001"
+    df["trade_date"] = DAYS[0]
+    df["is_st"] = None
+    df.to_csv(tmp_path/"source.csv",index=False)
+    (tmp_path/"calendar.txt").write_text(DAYS[0])
+    prepare(tmp_path/"source.csv",tmp_path/"calendar.txt",tmp_path/"out")
+    got = pd.read_parquet(tmp_path/"out"/f"{DAYS[0]}.parquet")
+    assert got.security_id.tolist() == ["000001"] and got.is_st.isna().all()
+    with pytest.raises(ValueError,match="duplicate"):
+        normalize(pd.concat([df,df]))
+    with pytest.raises(ValueError,match="shares"):
+        normalize(df.assign(total_shares=1))
+    with pytest.raises(ValueError,match="suspension"):
+        normalize(df.assign(suspended=None))
+    with pytest.raises(ValueError,match="total_shares"):
+        normalize(df.drop(columns="total_shares"))
