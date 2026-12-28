@@ -100,7 +100,9 @@ class PortfolioLedger:
         """记录每日收盘后的现金、持仓市值与账户净值（仅现金约束账户）。"""
         if self.initial_cash is None:
             return
-        eq = self.equity(prices)
+        invalid = any(a["phase"] == "exit" and a["trade_date"] == day
+                      and a["security_id"] in self.positions for a in self.adj_anomalies)
+        eq = float("nan") if invalid else self.equity(prices)
         suspended = sum(1 for p in self.positions.values() if p.deferred_days > 0)
         row = {
             "trade_date": str(day),
@@ -119,7 +121,7 @@ class PortfolioLedger:
         if not self.nav_events:
             return pd.DataFrame(columns=["trade_date", "cash", "n_positions", "n_deferred_positions", "equity", "account_return", "daily_return"])
         df = pd.DataFrame(self.nav_events)
-        df["daily_return"] = df["equity"].pct_change()
+        df["daily_return"] = df["equity"].pct_change(fill_method=None)
         if len(df):
             df.loc[df.index[0], "daily_return"] = df.loc[df.index[0], "equity"] / self.initial_cash - 1.0
         return df
@@ -134,6 +136,7 @@ class PortfolioLedger:
         per_position_capital: float,
         entry_volume: pd.Series | None = None,
         entry_adj: pd.Series | None = None,
+        star_lots: bool = False,
     ) -> int:
         opened = 0
         for sid in selected:
@@ -180,21 +183,23 @@ class PortfolioLedger:
 
             budget = min(float(per_position_capital), self.cash) if self.initial_cash is not None else float(per_position_capital)
             buy_px = float(px) * (1 + self.cost.slippage_rate)
-            requested_shares = int(budget // buy_px // 100) * 100
+            star = star_lots and str(sid).startswith(("688", "689"))
+            step, minimum = (1, 200) if star else (100, 100)
+            requested_shares = int(budget // buy_px // step) * step
             shares = requested_shares
-            if shares <= 0:
-                note = "现金不足买 100 股" if self.initial_cash is not None else "资金不足 100 股"
+            if shares < minimum:
+                note = f"资金不足 {minimum} 股"
                 self.trades.append(Trade(trade_date, sid, "SKIP_SIZE", entry_price=float(px), note=note))
                 continue
             buy_amount = shares * buy_px
             fee = buy_cost(buy_amount, self.cost)
             if self.initial_cash is not None:
                 # 现金约束下要把费用算进预算：不够就每次减 1 手（100 股）直到买得起
-                while shares > 0 and buy_amount + fee > budget + 1e-9:
-                    shares -= 100
+                while shares >= minimum and buy_amount + fee > budget + 1e-9:
+                    shares -= step
                     buy_amount = shares * buy_px
                     fee = buy_cost(buy_amount, self.cost) if shares > 0 else 0.0
-                if shares <= 0:
+                if shares < minimum:
                     self.trades.append(Trade(trade_date, sid, "SKIP_SIZE", entry_price=float(px), note="现金不足"))
                     continue
 
@@ -203,8 +208,8 @@ class PortfolioLedger:
             available_capacity = None
             if vol is not None and self.max_participation is not None:
                 available_capacity = math.floor(vol * self.max_participation)
-                capacity_lot = int(available_capacity // 100) * 100
-                if capacity_lot < 100:
+                capacity_lot = int(available_capacity // step) * step
+                if capacity_lot < minimum:
                     self.trades.append(Trade(
                         trade_date, sid, "SKIP_LIQUIDITY", entry_price=float(px),
                         requested_shares=int(requested_shares), filled_shares=0,
@@ -219,12 +224,12 @@ class PortfolioLedger:
                     fee = buy_cost(buy_amount, self.cost)
                 if self.initial_cash is not None and buy_amount + fee > self.cash + 1e-9:
                     # 现金不足（极小概率：上面已按预算缩过一手，这里再防御）
-                    while shares > 0 and buy_amount + fee > self.cash + 1e-9:
-                        shares -= 100
+                    while shares >= minimum and buy_amount + fee > self.cash + 1e-9:
+                        shares -= step
                         buy_amount = shares * buy_px
                         fee = buy_cost(buy_amount, self.cost) if shares > 0 else 0.0
                     partial_fill = shares < requested_shares
-                    if shares <= 0:
+                    if shares < minimum:
                         self.trades.append(Trade(trade_date, sid, "SKIP_SIZE", entry_price=float(px), note="现金不足"))
                         continue
 

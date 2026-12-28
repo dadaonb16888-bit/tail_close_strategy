@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tail_close.data.sessions import IN_SCOPE_BOARDS, Board, board_of
+from tail_close.data.sessions import IN_SCOPE_BOARDS, Board, board_of, expected_time_labels
 
 def _clock_minutes(clock: str) -> int:
     h, m = clock.split(":")
@@ -160,18 +160,22 @@ def suspension_flags(
     盘中股票池不得读取收盘集合竞价（15:00）或 cutoff 之后的成交量；
     因此只统计截至 `cutoff`（默认剔除 15:00 bar；无时间戳时剔除每组末行）的可见 bar。
     返回 `volume_asof`（截至信号时点的累计成交量）与 `volume_window_complete`
-    （输入是否包含早盘数据；仅尾盘切片时为 False，零量停牌判定需显式披露）。
+    （单只证券时段网格完整且无重复；仅尾盘切片时为 False，零量停牌判定需显式披露）。
     """
     empty_cols = ["security_id", "bars", "volume", "volume_asof", "suspended", "volume_window_complete"]
     if minute_day.empty:
         return pd.DataFrame(columns=empty_cols)
     df = minute_day
-    window_complete = True
+    expected = set()
     if "timestamp" in df.columns:
         ts = pd.to_datetime(df["timestamp"])
         mins = ts.dt.hour * 60 + ts.dt.minute
-        # 是否包含早盘（开盘竞价/上午连续竞价）数据；尾盘切片从 14:20 起，需显式标记
-        window_complete = bool(mins.min() <= 9 * 60 + 35) if len(mins) else False
+        if ts.dt.normalize().nunique() != 1:
+            raise ValueError("suspension_flags requires one session")
+        end = _clock_minutes(cutoff) if cutoff else 899
+        expected = {t.hour * 60 + t.minute for t in expected_time_labels(Board.SH_MAIN)
+                    if t.hour * 60 + t.minute <= end}
+        df = df.assign(_clock=mins.where(mins.isin(expected) & ts.eq(ts.dt.floor("min"))))
         if cutoff is not None:
             df = df[mins <= _clock_minutes(cutoff)]
         else:
@@ -190,7 +194,12 @@ def suspension_flags(
     )
     g["volume_asof"] = g["volume"]
     g["suspended"] = g["volume_asof"] <= 0
-    g["volume_window_complete"] = bool(window_complete)
+    g["volume_window_complete"] = False
+    if expected:
+        counts = df.groupby("security_id")["_clock"].nunique()
+        g["volume_window_complete"] = (g["bars"] == len(expected)) & (
+            g["security_id"].map(counts) == len(expected)
+        )
     return g
 
 

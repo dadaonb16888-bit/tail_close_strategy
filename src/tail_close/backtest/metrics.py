@@ -77,4 +77,6 @@ def nav_daily_returns(nav: pd.DataFrame) -> pd.Series:
         return pd.Series(dtype="float64")
     if "daily_return" not in nav.columns:
         raise KeyError("NAV 表缺少 daily_return 列")
+    if nav["daily_return"].isna().any():
+        raise ValueError("unverified NAV: resolve missing adjustments before reporting")
     return nav.set_index("trade_date")["daily_return"].astype("float64").sort_index()
