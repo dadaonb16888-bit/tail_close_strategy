@@ -77,7 +77,8 @@ def main() -> int:
             stats["nw_t"] = newey_west_t(r)["t"]
             stats["boot_ci"] = bootstrap_ci(r, block=5)
             if res.nav is not None and len(res.nav) > 1:
-                acct_r = res.nav.set_index("trade_date")["daily_return"].dropna()
+                from tail_close.backtest.metrics import nav_daily_returns
+                acct_r = nav_daily_returns(res.nav)
                 ast = performance_stats(acct_r)
                 stats["account_total_return"] = ast.get("total_return")
                 stats["account_annualized_return"] = ast.get("annualized_return")

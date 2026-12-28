@@ -270,7 +270,8 @@ def main() -> int:
         r = daily_portfolio_returns(trades.drop(columns=["account_return"], errors="ignore")) if len(trades) else pd.Series(dtype=float)
         stats = performance_stats(r) if len(r) else {"n_days": 0}
         if len(nav) > 1:
-            acct_r = nav.set_index("trade_date")["daily_return"].dropna()
+            from tail_close.backtest.metrics import nav_daily_returns
+            acct_r = nav_daily_returns(nav)
             ast = performance_stats(acct_r)
             stats["account_total_return"] = ast.get("total_return")
             stats["account_annualized_return"] = ast.get("annualized_return")
